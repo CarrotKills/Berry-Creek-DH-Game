@@ -52,7 +52,7 @@ async function createPlayerLogin(playerId, username, pin) {
 
 (async () => {
   const config = await (await fetch(`${base}/api/config`)).json();
-  assert.equal(config.appVersion, "9.26.6");
+  assert.equal(config.appVersion, "9.26.7");
   assert.equal(config.adminSetupRequired, true);
   const emptyPublicLeaderboard = await (await fetch(`${base}/api/public-leaderboard`)).json();
   assert.equal(emptyPublicLeaderboard.source, "empty");
@@ -279,6 +279,12 @@ async function createPlayerLogin(playerId, username, pin) {
   assert.equal(state.players.length, 2);
   assert.equal(state.players.find((p) => p.id === "live-a").scores[0], 4);
   assert.equal(state.players.find((p) => p.id === "live-b").scores[0], 5);
+  const overLimit = await action("SET_SCORE", { playerId: "live-a", holeIndex: 1, score: 8, force: true }, { group: "A", status: 400 });
+  assert.match((await overLimit.json()).error, /1 through 7 for Hole 2/);
+  assert.equal((await (await fetch(`${base}/api/state`)).json()).players.find((p) => p.id === "live-a").scores[1], "");
+  await action("SET_SCORE", { playerId: "live-b", holeIndex: 1, score: 7 }, { group: "B" });
+  assert.equal((await (await fetch(`${base}/api/state`)).json()).players.find((p) => p.id === "live-b").scores[1], 7);
+  await action("SET_SCORE", { playerId: "live-b", holeIndex: 1, score: "", expectedScore: 7 }, { group: "B" });
   await action("SET_SCORE", { playerId: "live-b", holeIndex: 1, score: 3 }, { group: "B" });
   await action("SET_KP", { hole: 2, playerId: "live-a" }, { group: "A" });
   await action("SET_KP", { hole: 2, playerId: "live-b" }, { group: "B" });

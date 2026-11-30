@@ -4,7 +4,7 @@
   const R = window.BerryCreekRoundState;
   const L = window.BerryCreekLeaderboardSort;
   const X = window.BerryCreekScorecardExport;
-  const APP_VERSION = "9.26.6";
+  const APP_VERSION = "9.26.7";
   const STORAGE_KEY = "berry-creek-tics-v2";
   const QUEUE_KEY = "berry-creek-pending-actions-v1";
   const PREFS_KEY = "berry-creek-device-prefs-v1";
@@ -88,7 +88,6 @@
   let readinessLoading = false;
   let leaderboardWakeLock = null;
   let leaderboardWakeLockRequesting = false;
-  let autoAdvanceTimer;
   let headerLayoutFrame;
   let headerHeightFrame;
   let headerModeTimer;
@@ -105,8 +104,10 @@
   }
   function saveLocal() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
   function loadPreferences() {
-    try { return { sound: true, autoAdvance: false, display: "normal", ...JSON.parse(localStorage.getItem(PREFS_KEY)) }; }
-    catch (_) { return { sound: true, autoAdvance: false, display: "normal" }; }
+    try {
+      const { sound = true, display = "normal" } = JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
+      return { sound, display };
+    } catch (_) { return { sound: true, display: "normal" }; }
   }
   function savePreferences() { localStorage.setItem(PREFS_KEY, JSON.stringify(preferences)); }
   function playerAnnouncementAudienceKey() {
@@ -1251,14 +1252,26 @@
     });
   }
 
+  function scoreOptions(holeIndex, savedScore) {
+    const gross = savedScore ?? "";
+    const blank = `<option value=""${gross === "" ? " selected" : ""}>No score</option>`;
+    const numeric = Array.from({ length: R.scoreEntryLimit(holeIndex) }, (_, index) => {
+      const value = index + 1;
+      return `<option value="${value}"${Number(gross) === value ? " selected" : ""}>${value}</option>`;
+    }).join("");
+    // Older scorecards can contain scores above the new entry limit. Keep them visible without offering them as new entries.
+    const legacy = R.isValidScoreEntry(gross, holeIndex) ? "" : `<option disabled selected>${esc(gross)} (saved)</option>`;
+    return blank + numeric + legacy;
+  }
+
   async function setScore(playerId, score) {
     if (!canScore()) return showToast(isLocked() ? "The round is locked." : scorerLinkExpired() ? "This legacy scorekeeper link has expired." : currentUser ? "Only this group's selected scorekeeper or an admin can enter scores." : "Sign in as the selected scorekeeper or an admin to enter scores.", "error");
     const player = state.players.find((item) => item.id === playerId);
     const holeIndex = selectedHole - 1;
+    if (!player || !R.isValidScoreEntry(score, holeIndex)) return renderGroupScoring();
     const par = E.COURSE.holes[holeIndex].par;
     const expectedScore = player?.scores?.[holeIndex] ?? "";
-    const wasComplete = groupPlayers().length > 0 && groupPlayers().every((item) => item.scores[holeIndex] !== "");
-    const numeric = score === "" ? "" : Math.max(1, Math.min(20, Number(score) || 1));
+    const numeric = score === "" ? "" : Number(score);
     if (numeric !== "" && numeric !== player?.scores[holeIndex] && (numeric <= par - 3 || numeric >= par + 5)) {
       if (!window.confirm(`${nameOf(player, 0)}: confirm a score of ${numeric} on Hole ${selectedHole} (par ${par})?`)) return renderGroupScoring();
     }
@@ -1271,13 +1284,6 @@
     const accepted = await dispatch({ type: "SET_SCORE", payload: { playerId, holeIndex, score: numeric, expectedScore } });
     setScoreSyncStatus(playerId, holeIndex, accepted ? (connectionMode === "live" ? "synced" : "pending") : "error");
     renderGroupScoring();
-    const isComplete = groupPlayers().length > 0 && groupPlayers().every((item) => item.scores[holeIndex] !== "");
-    if (accepted && !wasComplete && isComplete && preferences.autoAdvance && selectedHole < 18) {
-      clearTimeout(autoAdvanceTimer);
-      autoAdvanceTimer = setTimeout(() => {
-        if (selectedHole === holeIndex + 1 && groupPlayers().length && groupPlayers().every((item) => item.scores[holeIndex] !== "")) moveToHole(selectedHole + 1, { skipMissingCheck: true });
-      }, 700);
-    }
   }
 
   function renderGroupScoring() {
@@ -1332,15 +1338,13 @@
       const achievementClass = achievement ? `achievement-tic achievement-tic--${achievement.toLowerCase()}` : "";
       return `<article class="group-score-card score-${scoreVisualState} ${competitive ? "" : "is-score-only"} ${feedbackKind ? `touch-feedback--${feedbackKind}` : ""}" data-player-id="${player.id}">
         <header class="score-card-header"><div class="score-player"><div class="score-player-heading"><label class="scorekeeper-toggle" title="Group scorekeeper"><input data-kind="scorekeeper" type="checkbox" ${scorekeeperId === player.id ? "checked" : ""} ${canChangeScorekeeper ? "" : "disabled"}>SK</label><strong>${playerNameHtml(player, state.players.indexOf(player))}</strong></div><span>${esc(teeOf(player).name)} · Hcp ${displayPlayingHandicap(hcp(player))} · ${skinPops > 0 ? `gets ${skinPops === 0.5 ? "1/2" : skinPops}` : skinPops < 0 ? `gives ${Math.abs(skinPops) === 0.5 ? "1/2" : Math.abs(skinPops)}` : "no stroke"}</span>${competitive ? "" : '<span class="score-only-note">Not in the game · score only</span>'}</div><div class="score-card-auto-tics">${achievement ? `<span class="auto-tic ${achievementClass}">${achievement} ✓</span>` : ""}${hasSkin ? '<span class="auto-tic skin-tic">Skin ✓</span>' : ""}${kpNote}</div></header>
-        <div class="score-card-controls"><div class="score-entry-wrap"><div class="score-stepper"><button type="button" data-delta="-1" ${disabled} aria-label="Decrease score">−</button><input type="number" min="1" max="20" inputmode="numeric" value="${gross}" ${disabled} aria-label="${esc(nameOf(player, 0))}'s gross score"><button type="button" data-delta="1" ${disabled} aria-label="Increase score">+</button></div></div>${canMarkSandy ? `<label class="tic-toggle compact-tic-toggle sandy-toggle" title="${hasKp ? "Remove KP before marking a Sandy" : "Mark Sandy"}"><input data-kind="sandy" type="checkbox" ${player.sandies[index] ? "checked" : ""} ${sandyDisabled}>SD</label>` : ""}${isKpHole ? `<label class="tic-toggle compact-tic-toggle kp-toggle" title="${player.sandies[index] ? "Remove Sandy before marking KP" : "Mark KP"}"><input data-kind="kp" type="checkbox" ${hasKp ? "checked" : ""} ${kpDisabled}>KP</label>` : ""}<div class="net-box"><span>Match net</span><strong>${net ?? "—"}</strong></div></div>
+        <div class="score-card-controls"><div class="score-entry-wrap"><select class="score-select" ${disabled} aria-label="${esc(nameOf(player, 0))}'s gross score for Hole ${hole.number}">${scoreOptions(index, gross)}</select></div>${canMarkSandy ? `<label class="tic-toggle compact-tic-toggle sandy-toggle" title="${hasKp ? "Remove KP before marking a Sandy" : "Mark Sandy"}"><input data-kind="sandy" type="checkbox" ${player.sandies[index] ? "checked" : ""} ${sandyDisabled}>SD</label>` : ""}${isKpHole ? `<label class="tic-toggle compact-tic-toggle kp-toggle" title="${player.sandies[index] ? "Remove Sandy before marking KP" : "Mark KP"}"><input data-kind="kp" type="checkbox" ${hasKp ? "checked" : ""} ${kpDisabled}>KP</label>` : ""}<div class="net-box"><span>Match net</span><strong>${net ?? "—"}</strong></div></div>
         ${touch ? `<span class="touch-confirmation touch-confirmation--${touch.kind}" role="status">${touch.kind === "success" ? "✓" : touch.kind === "warning" ? "!" : "×"} ${esc(touch.message)}</span>` : ""}
       </article>`;
     }).join("");
     list.querySelectorAll(".group-score-card").forEach((card) => {
       const player = state.players.find((item) => item.id === card.dataset.playerId);
-      const input = card.querySelector('input[type="number"]');
-      input?.addEventListener("change", (event) => setScore(player.id, event.target.value));
-      card.querySelectorAll("[data-delta]").forEach((button) => button.addEventListener("click", () => setScore(player.id, E.steppedScore(player.scores[selectedHole - 1], E.COURSE.holes[selectedHole - 1].par, Number(button.dataset.delta)))));
+      card.querySelector(".score-select")?.addEventListener("change", (event) => setScore(player.id, event.target.value));
       card.querySelector('[data-kind="sandy"]')?.addEventListener("change", (event) => dispatchWithTouchFeedback({ type: "SET_SANDY", payload: { playerId: player.id, holeIndex: selectedHole - 1, value: event.target.checked } }, player.id, event.target.checked ? "Sandy marked" : "Sandy removed"));
       card.querySelector('[data-kind="kp"]')?.addEventListener("change", (event) => dispatchWithTouchFeedback({ type: "SET_KP", payload: { hole: selectedHole, playerId: player.id, value: event.target.checked } }, player.id, event.target.checked ? "KP marked" : "KP removed"));
       card.querySelector('[data-kind="scorekeeper"]')?.addEventListener("change", (event) => dispatchWithTouchFeedback({ type: "SET_SCOREKEEPER", payload: { group: selectedGroup, playerId: event.target.checked ? player.id : "" } }, player.id, event.target.checked ? "Scorekeeper assigned" : "Scorekeeper cleared"));
@@ -2315,7 +2319,6 @@
   function renderTournament() {
     renderRoundControls();
     $("#soundToggle").checked = preferences.sound;
-    $("#autoAdvanceToggle").checked = preferences.autoAdvance;
     $("#displayMode").value = preferences.display;
     renderGroupProgress();
     renderSpectatorSharing();
@@ -2440,7 +2443,6 @@
   }
 
   function moveToHole(nextHole, options = {}) {
-    clearTimeout(autoAdvanceTimer);
     const missing = groupPlayers().filter((player) => !player.scores[selectedHole - 1]);
     if (!options.skipMissingCheck && missing.length && nextHole !== selectedHole && !window.confirm(`Hole ${selectedHole} still has ${missing.length} missing score${missing.length === 1 ? "" : "s"}. Leave this hole anyway?`)) return;
     selectedHole = nextHole;
@@ -2865,7 +2867,7 @@
   $("#addSelectedSavedPlayerBtn").addEventListener("click", () => addSavedPlayerToRound(selectedSavedPlayerId, savedRosterGroupSelection));
   $("#updateIndexesBtn").addEventListener("click", updateIndexesFromSheet);
   $("#resetLeaderboardSortBtn").addEventListener("click", () => { leaderboardSort = { key: "standing", direction: "asc" }; renderLeaderboard(); });
-  $("#activeGroupSelect").addEventListener("change", (event) => { clearTimeout(autoAdvanceTimer); groupWasChosen = true; selectedGroup = event.target.value; const url = new URL(location.href); url.searchParams.set("group", selectedGroup); history.replaceState(null, "", url); renderGroupScoring(); });
+  $("#activeGroupSelect").addEventListener("change", (event) => { groupWasChosen = true; selectedGroup = event.target.value; const url = new URL(location.href); url.searchParams.set("group", selectedGroup); history.replaceState(null, "", url); renderGroupScoring(); });
   $("#holeSelect").addEventListener("change", (event) => moveToHole(Number(event.target.value)));
   $("#prevHoleBtn").addEventListener("click", () => moveToHole(selectedHole === 1 ? 18 : selectedHole - 1, { skipMissingCheck: true }));
   $("#nextHoleBtn").addEventListener("click", () => moveToHole(selectedHole === 18 ? 1 : selectedHole + 1));
@@ -2909,7 +2911,6 @@
   $("#exportAllSavedRoundJpegsBtn").addEventListener("click", exportAllSavedRoundJpegs);
   $("#exportAllSavedRoundPdfBtn").addEventListener("click", exportAllSavedRoundPdf);
   $("#soundToggle").addEventListener("change", (event) => { preferences.sound = event.target.checked; savePreferences(); showToast(preferences.sound ? "Celebration sounds on." : "Celebration sounds muted."); });
-  $("#autoAdvanceToggle").addEventListener("change", (event) => { preferences.autoAdvance = event.target.checked; savePreferences(); showToast(preferences.autoAdvance ? "Automatic hole advance is on." : "Automatic hole advance is off."); });
   $("#displayMode").addEventListener("change", (event) => { preferences.display = event.target.value; savePreferences(); document.body.dataset.display = preferences.display; });
   $("#completeBackupBtn").addEventListener("click", downloadCompleteBackup);
   $("#completeRestoreInput").addEventListener("change", async (event) => { const [file] = event.target.files; if (file) await restoreCompleteBackup(file); event.target.value = ""; });

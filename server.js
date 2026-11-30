@@ -15,7 +15,7 @@ const IndexUpdateSchedule = require("./index-update-schedule.js");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "0.0.0.0";
 const ADMIN_PIN = String(process.env.ADMIN_PIN || "2468");
-const APP_VERSION = "9.26.6";
+const APP_VERSION = "9.26.7";
 const ROOT = __dirname;
 const DEFAULT_DATA_DIR = process.env.PLAYERS_DB_FILE ? path.dirname(path.resolve(process.env.PLAYERS_DB_FILE)) : path.join(ROOT, "data");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -1159,8 +1159,13 @@ const server = http.createServer(async (req, res) => {
         const payload = action.payload || {};
         const player = state.players.find((item) => item.id === payload.playerId);
         const holeIndex = Number(payload.holeIndex);
+        const maxScore = Round.scoreEntryLimit(holeIndex);
+        if (!maxScore) return sendJson(res, 400, { ok: false, error: "Choose a hole from 1 through 18" });
+        if (!Round.isValidScoreEntry(payload.score, holeIndex)) {
+          return sendJson(res, 400, { ok: false, error: `Choose a whole-number score from 1 through ${maxScore} for Hole ${holeIndex + 1}, or clear the score.` });
+        }
         const hasExpectedScore = Object.prototype.hasOwnProperty.call(payload, "expectedScore");
-        if (player && Number.isInteger(holeIndex) && holeIndex >= 0 && holeIndex < 18 && hasExpectedScore && !payload.force) {
+        if (player && hasExpectedScore && !payload.force) {
           const currentScore = normalizedScore(player.scores[holeIndex]);
           const expectedScore = normalizedScore(payload.expectedScore);
           const attemptedScore = normalizedScore(payload.score);

@@ -21,6 +21,20 @@
   const ACCESS_ACTIONS = new Set(["SET_SCOREKEEPER"]);
   const COMMENT_ACTIONS = new Set(["ADD_HOLE_COMMENT", "DELETE_HOLE_COMMENT"]);
 
+  function scoreEntryLimit(holeIndex) {
+    const par = Number.isInteger(holeIndex) ? HOLE_PARS[holeIndex] : undefined;
+    return par ? 2 * par + 1 : 0;
+  }
+
+  function isValidScoreEntry(score, holeIndex) {
+    const max = scoreEntryLimit(holeIndex);
+    if (!max) return false;
+    if (score === "") return true;
+    if (typeof score !== "number" && !(typeof score === "string" && /^\d+$/.test(score))) return false;
+    const strokes = Number(score);
+    return Number.isInteger(strokes) && strokes >= 1 && strokes <= max;
+  }
+
   function newRoundId() {
     return globalThis.crypto?.randomUUID?.() || `round-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
@@ -428,10 +442,10 @@
       case "SET_SCORE": {
         const player = state.players.find((item) => item.id === p.playerId);
         const holeIndex = Number(p.holeIndex);
-        if (!player || holeIndex < 0 || holeIndex > 17) { changed = false; break; }
+        if (!player || !isValidScoreEntry(p.score, holeIndex)) { changed = false; break; }
         const previousScore = player.scores[holeIndex];
         const previousSandy = player.sandies[holeIndex];
-        player.scores[holeIndex] = p.score === "" ? "" : Math.max(1, Math.min(20, Number(p.score) || 1));
+        player.scores[holeIndex] = p.score === "" ? "" : Number(p.score);
         if (player.scores[holeIndex] === "" || Number(player.scores[holeIndex]) > HOLE_PARS[holeIndex]) player.sandies[holeIndex] = false;
         if (player.scores[holeIndex] === previousScore && player.sandies[holeIndex] === previousSandy) changed = false;
         break;
@@ -568,6 +582,8 @@
     GROUPS,
     KP_HOLES,
     HOLE_PARS,
+    scoreEntryLimit,
+    isValidScoreEntry,
     ADMIN_ACTIONS,
     SCORING_ACTIONS,
     ACCESS_ACTIONS,

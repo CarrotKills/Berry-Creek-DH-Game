@@ -18,14 +18,14 @@ assert.equal(E.COURSE.tees.creekMen.yards.reduce((sum, y) => sum + y, 0), 5469);
 assert.equal(E.COURSE.tees.creekBerryCombo.yards.reduce((sum, y) => sum + y, 0), 5291);
 assert.equal(E.COURSE.tees.berryMen.yards.reduce((sum, y) => sum + y, 0), 5017);
 assert.deepEqual(Object.values(E.COURSE.tees).filter((tee) => tee.selectable !== false).map((tee) => tee.name), [
-  "Championship/Gold/1",
-  "Member/Blue/2",
-  "Combo/23",
-  "Creek/White/3"
+  "Championship/Black (Gold)",
+  "Member/Gold (Blue)",
+  "Combo/Silver/Gold (White/Blue)",
+  "Creek/Silver (White)"
 ]);
 assert.equal(E.normalizeTeeKey(E.COURSE, "creekWomen"), "creekMen");
-assert.equal(E.teeForPlayer(E.COURSE, { teeKey: "berryMen" }).name, "Creek/White/3");
-assert.deepEqual(E.holesForPlayer(E.COURSE, { teeKey: "creekMen" }).map((hole) => hole.strokeIndex), E.COURSE.strokeIndexes.upper, "Creek/White/3 uses the standard Upper hole handicap ratings");
+assert.equal(E.teeForPlayer(E.COURSE, { teeKey: "berryMen" }).name, "Creek/Silver (White)");
+assert.deepEqual(E.holesForPlayer(E.COURSE, { teeKey: "creekMen" }).map((hole) => hole.strokeIndex), E.COURSE.strokeIndexes.upper, "Creek/Silver (White) uses the standard Upper hole handicap ratings");
 assert.equal(E.holesForPlayer(E.COURSE, { teeKey: "creekMen" })[12].strokeIndex, 6, "Hole 13 uses Upper handicap 6 rather than Lower handicap 3");
 const creekLow = { id: "creek-low", ghin: 0, teeKey: "creekMen", scores: Array(18).fill("") };
 const creekFive = { id: "creek-five", ghin: 5, teeKey: "creekMen", scores: Array(18).fill("") };
@@ -130,10 +130,6 @@ assert.equal(E.scoreMark(6, 5), "bogey");
 assert.equal(E.scoreMark(7, 5), "double-bogey");
 assert.equal(E.scoreMark(8, 5), "double-bogey");
 assert.equal(E.scoreMark("", 5), "");
-assert.equal(E.steppedScore("", 4, 1), 4);
-assert.equal(E.steppedScore("", 4, -1), 4);
-assert.equal(E.steppedScore(4, 4, 1), 5);
-assert.equal(E.steppedScore(4, 4, -1), 3);
 
 const partialRound = { id: "partial", ghin: 0, teeKey: "championship", scores: [4, 3, 5, ...Array(15).fill("")] };
 const partialTotals = E.playerTotals(partialRound, E.COURSE, settings);

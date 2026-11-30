@@ -1,6 +1,27 @@
 const assert = require("node:assert/strict");
 const R = require("./round-state.js");
 
+let scoreEntryState = R.normalizeState({ players: [{ id: "entry-player", scores: [12] }] });
+const enterScore = (holeIndex, score) => {
+  scoreEntryState = R.applyAction(scoreEntryState, { type: "SET_SCORE", payload: { playerId: "entry-player", holeIndex, score } });
+  return scoreEntryState.players[0].scores[holeIndex];
+};
+assert.equal(enterScore(0, 10), 12, "A new invalid score cannot overwrite a saved pre-limit score");
+assert.equal(scoreEntryState.revision, 0);
+for (const [holeIndex, max] of [[0, 9], [1, 7], [2, 11]]) {
+  assert.equal(R.scoreEntryLimit(holeIndex), max);
+  assert.equal(enterScore(holeIndex, 1), 1);
+  assert.equal(enterScore(holeIndex, String(max)), max);
+  const revision = scoreEntryState.revision;
+  for (const invalid of [0, -1, max + 1, 1.5, true, null, undefined, " ", "invalid"]) {
+    assert.equal(enterScore(holeIndex, invalid), max);
+    assert.equal(scoreEntryState.revision, revision);
+  }
+  assert.equal(enterScore(holeIndex, ""), "");
+}
+assert.equal(R.isValidScoreEntry(1, 18), false);
+assert.equal(R.isValidScoreEntry(1, 1.5), false);
+
 assert.equal(R.MAX_AUDIT_ENTRIES, 1000, "A full 30-player round must retain more than 250 recorded changes");
 let state = R.defaultState();
 assert.equal(state.version, 8);

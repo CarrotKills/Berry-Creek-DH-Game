@@ -2,6 +2,8 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const vm = require("node:vm");
+const R = require("./round-state.js");
 
 const html = fs.readFileSync("index.html", "utf8");
 const app = fs.readFileSync("app.js", "utf8");
@@ -11,6 +13,18 @@ assert.doesNotMatch(html, /id="exportScorecardJpegBtn"/);
 assert.doesNotMatch(html, /id="exportScorecardPdfBtn"/);
 assert.match(html, /id="advanceHoleBtn"/);
 assert.match(html, /id="advanceHoleBtnBottom"/);
+assert.doesNotMatch(html, /autoAdvanceToggle|Automatically advance/i);
+assert.doesNotMatch(app, /autoAdvance|data-delta|steppedScore/);
+assert.match(app, /<select class="score-select" \$\{disabled\}[^>]*>\$\{scoreOptions\(index, gross\)\}<\/select>/);
+assert.match(app, /querySelector\("\.score-select"\)\?\.addEventListener\("change", \(event\) => setScore\(player\.id, event\.target\.value\)\)/);
+const scoreOptions = vm.runInNewContext(`${app.slice(app.indexOf("  function scoreOptions("), app.indexOf("  async function setScore("))}\nscoreOptions`, { R, esc: String });
+for (const [hole, max] of [[0, 9], [1, 7], [2, 11]]) {
+  const options = scoreOptions(hole, "");
+  assert.deepEqual([...options.matchAll(/<option value="(\d+)"/g)].map((match) => Number(match[1])), Array.from({ length: max }, (_, i) => i + 1));
+  assert.match(options, /<option value="" selected>No score<\/option>/);
+  assert.ok(scoreOptions(hole, max).includes(`<option value="${max}" selected>${max}</option>`));
+}
+assert.match(scoreOptions(1, 10), /<option disabled selected>10 \(saved\)<\/option>/);
 assert.ok(html.indexOf('id="advanceHoleBtnBottom"') > html.indexOf('id="groupScoreList"'));
 assert.ok(html.indexOf('id="toggleScorecardBtn"') > html.indexOf('id="advanceHoleBtnBottom"'));
 assert.ok(html.indexOf('class="scorecard scorecard group-scorecard"') === -1);

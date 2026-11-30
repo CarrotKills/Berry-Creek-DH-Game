@@ -22,10 +22,10 @@
       lower: [14, 18, 2, 16, 8, 4, 6, 12, 10, 9, 1, 15, 3, 7, 11, 13, 17, 5]
     },
     tees: {
-      championship: { name: "Championship/Gold/1", rating: 72.1, slope: 130, yards: [373,172,548,436,321,457,544,175,326,374,529,181,547,308,334,385,169,421], strokeSet: "upper" },
-      member: { name: "Member/Blue/2", rating: 70.0, slope: 128, yards: [342,164,502,414,278,421,506,159,316,368,503,161,508,271,298,341,153,399], strokeSet: "upper" },
-      memberCreekCombo: { name: "Combo/23", rating: 68.1, slope: 121, yards: [342,164,450,346,278,385,506,159,231,312,475,161,473,271,298,341,153,362], strokeSet: "upper" },
-      creekMen: { name: "Creek/White/3", rating: 67.1, slope: 118, yards: [288,152,450,346,260,385,454,134,231,312,475,135,473,256,280,328,148,362], strokeSet: "upper" },
+      championship: { name: "Championship/Black (Gold)", rating: 72.1, slope: 130, yards: [373,172,548,436,321,457,544,175,326,374,529,181,547,308,334,385,169,421], strokeSet: "upper" },
+      member: { name: "Member/Gold (Blue)", rating: 70.0, slope: 128, yards: [342,164,502,414,278,421,506,159,316,368,503,161,508,271,298,341,153,399], strokeSet: "upper" },
+      memberCreekCombo: { name: "Combo/Silver/Gold (White/Blue)", rating: 68.1, slope: 121, yards: [342,164,450,346,278,385,506,159,231,312,475,161,473,271,298,341,153,362], strokeSet: "upper" },
+      creekMen: { name: "Creek/Silver (White)", rating: 67.1, slope: 118, yards: [288,152,450,346,260,385,454,134,231,312,475,135,473,256,280,328,148,362], strokeSet: "upper" },
       creekWomen: { name: "Legacy Creek (Women)", rating: 72.0, slope: 123, yards: [288,152,450,346,260,385,454,134,231,312,475,135,473,256,280,328,148,362], strokeSet: "upper", selectable: false },
       creekBerryCombo: { name: "Legacy Creek/Berry Combo", rating: 71.0, slope: 122, yards: [288,126,450,346,250,359,438,134,231,297,475,121,452,256,280,302,148,338], strokeSet: "upper", selectable: false },
       berryMen: { name: "Legacy Berry (Men)", rating: 64.7, slope: 114, yards: [255,126,400,245,250,359,438,120,212,297,453,121,452,247,266,302,136,338], strokeSet: "upper", selectable: false },
@@ -125,11 +125,6 @@
     if (relativeToPar === 1) return "bogey";
     if (relativeToPar >= 2) return "double-bogey";
     return "par";
-  }
-
-  function steppedScore(currentScore, par, direction) {
-    if (currentScore === "" || currentScore === null || currentScore === undefined) return Math.max(1, Math.min(20, Number(par) || 1));
-    return Math.max(1, Math.min(20, Number(currentScore) + (Number(direction) < 0 ? -1 : 1)));
   }
 
   function isInGame(player) {
@@ -451,7 +446,6 @@
     isBirdie,
     sandyAllowedForHole,
     scoreMark,
-    steppedScore,
     isInGame,
     gamePlayers,
     lowestPlayingHandicap,
