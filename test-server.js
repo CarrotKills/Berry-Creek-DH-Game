@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const R = require("./round-state.js");
 const E = require("./score-engine.js");
 
-const base = "http://127.0.0.1:8080";
+const base = process.env.BERRY_TEST_URL || "http://127.0.0.1:8080";
 let scoreTokens = {};
 let adminPin = "2468";
 async function action(type, payload = {}, options = {}) {
@@ -52,7 +52,7 @@ async function createPlayerLogin(playerId, username, pin) {
 
 (async () => {
   const config = await (await fetch(`${base}/api/config`)).json();
-  assert.equal(config.appVersion, "9.26.7");
+  assert.equal(config.appVersion, "9.27.1");
   assert.equal(config.adminSetupRequired, true);
   const emptyPublicLeaderboard = await (await fetch(`${base}/api/public-leaderboard`)).json();
   assert.equal(emptyPublicLeaderboard.source, "empty");
@@ -171,6 +171,26 @@ async function createPlayerLogin(playerId, username, pin) {
   assert.equal((await playerRequest()).players.find((player) => player.id === createdSaved.player.id).name, "Roy Faltesek");
   const renamedAdminLogin = await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "Roy.Faltesek", pin: adminPin }) });
   assert.equal(renamedAdminLogin.status, 200);
+  const weekendAdminToken = (await renamedAdminLogin.json()).token;
+  async function weekendRequest(token, payload, expected = 200) {
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    if (payload) headers["Content-Type"] = "application/json";
+    const response = await fetch(`${base}/api/weekend-signups`, { headers, method: payload ? "POST" : "GET", body: payload ? JSON.stringify(payload) : undefined });
+    assert.equal(response.status, expected);
+    return response.json();
+  }
+  await weekendRequest("", null, 401);
+  assert.equal((await fetch(`${base}/weekend-signups.js`)).status, 404);
+  const weekend = await weekendRequest(weekendAdminToken);
+  assert.equal(weekend.games.length, 4);
+  assert.ok(weekend.games.every((game) => [0, 6].includes(new Date(`${game.date}T00:00Z`).getUTCDay()) && game.capacity === 20));
+  const gameDate = weekend.games.find((game) => game.status === "open").date;
+  const joinedWeekend = await weekendRequest(weekendAdminToken, { action: "join", date: gameDate });
+  assert.deepEqual(joinedWeekend.games.find((game) => game.date === gameDate).mine, { status: "confirmed", position: 0, priority: true });
+  await weekendRequest(weekendAdminToken, { action: "close", date: gameDate });
+  await weekendRequest(weekendAdminToken, { action: "leave", date: gameDate }, 409);
+  await weekendRequest(weekendAdminToken, { action: "reopen", date: gameDate });
+  await weekendRequest(weekendAdminToken, { action: "join", date: "2026-12-03" }, 400);
   const blockedPlayerInvite = await fetch(`${base}/api/player-invitations`, { method: "POST", headers: { "X-Admin-Pin": adminPin, "Content-Type": "application/json" }, body: JSON.stringify({ playerId: createdSaved.player.id, hours: 24 }) });
   assert.equal(blockedPlayerInvite.status, 409);
   await playerRequest(`/${createdSaved.player.id}`, { method: "DELETE", status: 409 });
@@ -179,6 +199,7 @@ async function createPlayerLogin(playerId, username, pin) {
   const completeBackup = await completeBackupResponse.json();
   assert.equal(completeBackup.format, "berry-creek-complete-backup");
   assert.equal(completeBackup.savedPlayers.some((player) => player.id === createdSaved.player.id), true);
+  assert.ok(completeBackup.weekendSignups.entries.some((entry) => entry.date === gameDate && entry.player_id === createdSaved.player.id));
   const snapshotResponse = await fetch(`${base}/api/system-backup/snapshot`, { method: "POST", headers: { "X-Admin-Pin": adminPin, "Content-Type": "application/json" }, body: "{}" });
   assert.equal(snapshotResponse.status, 201);
   const readiness = await (await fetch(`${base}/api/readiness`, { headers: { "X-Admin-Pin": adminPin } })).json();
@@ -249,6 +270,17 @@ async function createPlayerLogin(playerId, username, pin) {
   assert.equal(activePublicLeaderboard.state.players.length, 2);
   const liveALogin = await (await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "live.a", pin: "123456" }) })).json();
   const liveBLogin = await (await fetch(`${base}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "live.b", pin: "654321" }) })).json();
+  await weekendRequest(liveBLogin.token, { action: "close", date: gameDate }, 403);
+  await weekendRequest(liveBLogin.token, { action: "priority", playerId: groupBScorerSaved.player.id, priority: true }, 403);
+  const signupPlayerView = await weekendRequest(liveBLogin.token, { action: "join", date: gameDate, playerId: scoringSaved.player.id, priority: true });
+  const signupGame = signupPlayerView.games.find((game) => game.date === gameDate);
+  assert.equal(signupGame.mine.status, "confirmed");
+  assert.equal(signupGame.mine.priority, false);
+  assert.ok(signupGame.confirmed.some((player) => player.name === "Live B"));
+  assert.ok(!signupGame.confirmed.some((player) => player.name === "Live A"));
+  assert.equal(Object.hasOwn(signupPlayerView, "priorityPlayers"), false);
+  assert.equal(Object.hasOwn(signupGame, "waitlist"), false);
+  await weekendRequest(liveBLogin.token, { action: "leave", date: gameDate });
   await action("ADD_HOLE_COMMENT", { hole: 6, text: "Anonymous comment" }, { status: 401 });
   await action("ADD_HOLE_COMMENT", { hole: 6, text: "Play one extra club.", authorName: "Spoofed Name", authorGroup: "A" }, { group: "B", authToken: liveBLogin.token });
   let commentState = await (await fetch(`${base}/api/state`)).json();
@@ -269,16 +301,22 @@ async function createPlayerLogin(playerId, username, pin) {
   const adminReassign = await fetch(`${base}/api/action`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminSession.token}`, "X-Scoring-Group": "A" }, body: JSON.stringify({ type: "SET_SCOREKEEPER", payload: { group: "A", playerId: "live-a" } }) });
   assert.equal(adminReassign.status, 200);
   await action("SET_SCORE", { playerId: "live-a", holeIndex: 0, score: 4 }, { group: "A", token: priorTokens.A, status: 403 });
-  await Promise.all([
+  const scoreReplies = await Promise.all([
     action("SET_SCORE", { playerId: "live-a", holeIndex: 0, score: 4, expectedScore: "" }, { group: "A" }),
     action("SET_SCORE", { playerId: "live-b", holeIndex: 0, score: 5, expectedScore: "" }, { group: "B" })
   ]);
+  const [aReceipt, bReceipt] = await Promise.all(scoreReplies.map((reply) => reply.json()));
+  assert.equal(aReceipt.state.revision, aReceipt.revision);
+  assert.equal(aReceipt.state.players.find((p) => p.id === "live-a").scores[0], 4);
+  assert.equal(bReceipt.state.players.find((p) => p.id === "live-b").scores[0], 5);
   const update = new TextDecoder().decode((await reader.read()).value);
   assert.match(update, /event: state/);
   const state = await (await fetch(`${base}/api/state`)).json();
   assert.equal(state.players.length, 2);
   assert.equal(state.players.find((p) => p.id === "live-a").scores[0], 4);
   assert.equal(state.players.find((p) => p.id === "live-b").scores[0], 5);
+  const wrongRound = await action("SET_SCORE", { playerId: "live-a", holeIndex: 0, score: 8, expectedRoundId: "previous-round" }, { group: "A", status: 409 });
+  assert.equal((await wrongRound.json()).code, "ROUND_CHANGED");
   const overLimit = await action("SET_SCORE", { playerId: "live-a", holeIndex: 1, score: 8, force: true }, { group: "A", status: 400 });
   assert.match((await overLimit.json()).error, /1 through 7 for Hole 2/);
   assert.equal((await (await fetch(`${base}/api/state`)).json()).players.find((p) => p.id === "live-a").scores[1], "");
@@ -324,6 +362,7 @@ async function createPlayerLogin(playerId, username, pin) {
   const conflict = await conflictResponse.json();
   assert.equal(conflict.code, "SCORE_CONFLICT");
   assert.equal(conflict.conflict.currentScore, 4);
+  assert.equal(conflict.state.players.find((p) => p.id === "live-a").scores[0], 4);
   await action("SET_SCORE", { playerId: "live-a", holeIndex: 0, score: 5, expectedScore: "", force: true }, { group: "A" });
   await action("SET_SCORE", { playerId: "live-a", holeIndex: 0, score: 4, expectedScore: 5 }, { group: "A" });
   await action("SET_SCORE", { playerId: "live-a", holeIndex: 1, score: 3 }, { group: "A", noToken: true, status: 403 });
@@ -364,7 +403,10 @@ async function createPlayerLogin(playerId, username, pin) {
   await action("SET_SCORE", { playerId: "live-a", holeIndex: 1, score: 3 }, { group: "A", status: 423 });
   await action("SET_PHOTO_EMAIL", { email: "locked-photos@example.com" });
   await action("SET_LOCKED", { locked: false });
+  const beforeResetScores = await (await fetch(`${base}/api/state`)).json();
   await action("RESET_SCORES");
+  const rejectedOldDraft = await action("SET_SCORE", { playerId: "live-a", holeIndex: 0, score: 4, expectedRoundId: beforeResetScores.roundId, expectedScoreEpoch: beforeResetScores.scoreEpoch }, { group: "A", status: 409 });
+  assert.equal((await rejectedOldDraft.json()).code, "ROUND_CHANGED");
   const resetState = await (await fetch(`${base}/api/state`)).json();
   assert.equal(resetState.players.length, 2);
   assert.equal(resetState.players.every((player) => player.scores.every((score) => score === "")), true);

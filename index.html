@@ -10,14 +10,14 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Berry Creek DH Game</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" sizes="180x180" href="app-icon-180.png?v=9.26.7">
-  <link rel="icon" type="image/png" sizes="32x32" href="app-icon-32.png?v=9.26.7">
+  <link rel="apple-touch-icon" sizes="180x180" href="app-icon-180.png?v=9.27.1">
+  <link rel="icon" type="image/png" sizes="32x32" href="app-icon-32.png?v=9.27.1">
   <link rel="preload" href="eagle-call.wav" as="audio" type="audio/wav">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=9.27.1">
 </head>
 <body data-display="normal">
   <header class="app-header">
-    <div class="brand-lockup"><img class="club-logo" src="app-icon-master.png?v=9.26.7" alt="DH Game golfing character"><div><p class="eyebrow">Live tournament scoring</p><h1>Berry Creek DH Game</h1><span class="compact-app-title" aria-hidden="true">DH Game</span></div></div>
+    <div class="brand-lockup"><img class="club-logo" src="app-icon-master.png?v=9.27.1" alt="DH Game golfing character"><div><p class="eyebrow">Live tournament scoring</p><h1>Berry Creek DH Game</h1><span class="compact-app-title" aria-hidden="true">DH Game</span></div></div>
     <div class="header-actions">
       <span id="spectatorStatus" class="status-pill viewer-pill" hidden>Live leaderboard · View only</span>
       <span id="lockStatus" class="status-pill lock-pill is-active">Round Active</span>
@@ -27,6 +27,7 @@
   </header>
   <div id="updateBanner" class="update-banner" hidden><span>A newer app version is ready.</span><button id="installUpdateBtn" class="button button-primary" type="button">Update now</button></div>
   <nav class="tabs" aria-label="App sections">
+    <button class="tab" type="button" data-view="signups" aria-selected="false"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2-2v4m10-4v4M3 9h18m-13 6 3 3 5-5"/></svg><span class="tab-label">Signups</span></button>
     <button class="tab active" type="button" data-view="setup" aria-selected="true"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="tab-label">Players</span></button>
     <button class="tab" type="button" data-view="score" aria-selected="false"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2.5 3L16 10H5M3 21h4"/></svg><span class="tab-label">Scoring</span></button>
     <button class="tab" type="button" data-view="comments" aria-selected="false"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3v-5a7 7 0 0 1-2-5V8a5 5 0 0 1 5-5h11a4 4 0 0 1 4 4v8Z"/></svg><span class="tab-label">Comments</span></button>
@@ -53,6 +54,7 @@
         <p class="helper">Save golfers once, update their GHIN Index or tee, and add them to any available group for a new round. Each saved player's username is assigned as first.last; they privately choose their PIN from a single-use setup link. Update Indexes matches saved-player names to the <a href="https://docs.google.com/spreadsheets/d/e/2PACX-1vSZyzvxEBnr9IugRMC6aptHh1ZJ3mugb4boxRmu7NS7TL-kn7BY3hAgmtSHh-7ZoyvuFtLmUEL5v3f9/pubhtml?urp=gmail_link" target="_blank" rel="noopener">published roster</a> and checks its Update Date. For a better-than-scratch index, enter the number and tap + HCP.</p>
         <p id="indexReadinessWarning" class="helper index-update-status is-error" aria-live="polite" hidden></p>
         <p id="indexUpdateStatus" class="helper index-update-status" aria-live="polite" hidden></p>
+        <div id="weekendRosterFilter" class="signup-roster-filter" hidden><span id="weekendRosterFilterLabel"></span><button id="clearWeekendRosterBtn" class="button button-quiet" type="button">Show all players</button></div>
         <div class="saved-player-search-row">
           <label class="database-search">Search by name<input id="savedPlayerSearch" type="search" autocomplete="off" placeholder="Search saved players"></label>
           <label class="saved-roster-group-field">Add to<select id="savedRosterGroup" class="admin-control" aria-label="Group for selected saved player"></select></label>
@@ -112,6 +114,20 @@
       </nav>
     </section>
 
+    <section id="signupsView" class="view" aria-labelledby="signupsTitle" hidden>
+      <div class="section-heading"><div><p class="kicker">Saturday &amp; Sunday</p><h2 id="signupsTitle">Weekend signups</h2></div><div class="section-actions"><button id="refreshWeekendSignupsBtn" class="button button-quiet" type="button" hidden>Refresh rosters</button></div></div>
+      <p class="signup-intro">Each game has 20 spots. Signups open one week before play. Priority players can still claim a spot on a full roster until an admin closes signups.</p>
+      <p id="weekendSignupMessage" class="notice" role="status" hidden></p>
+      <button id="weekendSignupLoginBtn" class="button button-primary" type="button" hidden>Sign in for weekend signups</button>
+      <div id="weekendSignupCards" class="signup-grid"></div>
+      <details id="weekendPriorityPanel" class="signup-priority-panel" hidden>
+        <summary>Manage signup priority</summary>
+        <p>Priority is linked to saved player profiles, not nicknames or round entries.</p>
+        <p id="weekendPriorityUnmatched" class="notice" hidden></p>
+        <div class="signup-priority-controls"><label>Saved player<select id="weekendPriorityPlayer"></select></label><button id="weekendPriorityToggle" class="button button-primary" type="button" disabled>Choose a player</button></div>
+      </details>
+    </section>
+
     <section id="commentsView" class="view" aria-labelledby="commentsTitle" hidden>
       <div class="section-heading comments-heading"><div><p class="kicker">Shared across every group</p><h2 id="commentsTitle">Hole comments</h2></div><label class="comment-hole-picker">Choose hole<select id="commentHoleSelect" aria-label="Choose a hole for comments"></select></label></div>
       <section class="hole-comments hole-comments-standalone" aria-labelledby="holeCommentsTitle"><div class="hole-comments-heading"><div><p class="kicker">Stories from the round</p><h3 id="holeCommentsTitle">Hole 1 comments</h3></div><span id="holeCommentCount" class="hole-comment-count">0 comments</span></div><p class="hole-comments-description">If you have a story on this hole that you'd like to share and have it potentially appear in the Gazette, add it here!</p><div id="holeCommentList" class="hole-comment-list" aria-live="polite"></div><p id="holeCommentAccess" class="hole-comment-access">Sign in to leave a comment.</p><form id="holeCommentForm" class="hole-comment-form"><label for="holeCommentInput">Add a comment for this hole</label><div><textarea id="holeCommentInput" maxlength="500" rows="3" placeholder="Share a note about Hole 1"></textarea><button id="postHoleCommentBtn" class="button button-primary" type="submit">Post comment</button></div><span id="holeCommentLimit" class="helper">500 characters maximum</span></form><div id="holePhotoEmailAction" class="hole-photo-email-action" hidden><div class="hole-photo-email-buttons"><a id="emailHolePhotoLink" class="button button-quiet" data-icon="mail" href="#">Email a photo for Hole 1</a><a id="gmailHolePhotoLink" class="button button-quiet" data-icon="mail" href="#" target="_blank" rel="noopener noreferrer">Send with Gmail</a></div><span>Choose your default email app or Gmail, then attach the photo before sending.</span></div></section>
@@ -152,7 +168,7 @@
         <details id="savedRoundsArchive" class="saved-rounds-archive"><summary><span class="archive-folder-icon" aria-hidden="true"></span><span class="archive-folder-copy"><strong>Saved Rounds Archive</strong><span id="savedRoundsStatus" aria-live="polite">Loading saved rounds…</span></span><span class="archive-open-label" aria-hidden="true">Open</span></summary><div id="savedRoundsList" class="saved-rounds-list"></div></details>
         <div class="historical-tools">
           <article class="control-card"><h3>Complete backups</h3><p>Download or restore the active round, saved-player database, and all historical rounds in one file.</p><div class="tool-row"><button id="completeBackupBtn" class="button button-primary admin-control" data-icon="download" type="button">Download complete backup</button><label class="button button-quiet file-button admin-only-label" data-icon="upload">Restore complete backup<input id="completeRestoreInput" class="admin-control" type="file" accept="application/json"></label></div></article>
-          <article class="control-card"><h3>App version</h3><p><strong id="appVersion">Version 9.26.7</strong><br><span id="versionStatus">Updates are checked automatically when the app opens.</span></p></article>
+          <article class="control-card"><h3>App version</h3><p><strong id="appVersion">Version 9.27.1</strong><br><span id="versionStatus">Updates are checked automatically when the app opens.</span></p></article>
         </div>
       </section>
 
@@ -163,7 +179,7 @@
   </main>
 
   <section id="printReport" class="print-report" aria-hidden="true"></section>
-  <footer><span>Current Berry Creek card · Six groups of five</span><span id="connectionFoot">Connecting to shared scoring…</span><a class="text-button help-documentation-link" href="https://docs.google.com/document/d/1xvEjR70nWH3zNVUma9CtlUr99HZ9q_IY30uq_0Z7_uE/edit?tab=t.0#heading=h.yxw78wa44d8" target="_blank" rel="noopener noreferrer">Help Documentation</a><button id="footerVersionBtn" class="text-button" type="button">App v9.26.7</button></footer>
+  <footer><span>Current Berry Creek card · Six groups of five</span><span id="connectionFoot">Connecting to shared scoring…</span><a class="text-button help-documentation-link" href="https://docs.google.com/document/d/1xvEjR70nWH3zNVUma9CtlUr99HZ9q_IY30uq_0Z7_uE/edit?tab=t.0#heading=h.yxw78wa44d8" target="_blank" rel="noopener noreferrer">Help Documentation</a><button id="footerVersionBtn" class="text-button" type="button">App v9.27.1</button></footer>
 
   <dialog id="adminDialog"><form method="dialog"><h2>Sign in</h2><p>Players and admins use the same login. Players can browse every group; only a group's selected scorekeeper can enter its scores.</p><label>Username (first.last; e.g. John.Smith)<input id="loginUsernameInput" type="text" minlength="3" maxlength="30" autocomplete="username" placeholder="Existing admins may leave blank once"></label><label>Private PIN<input id="adminPinInput" type="password" inputmode="numeric" autocomplete="current-password" maxlength="10"></label><p id="adminError" class="validation" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button id="adminSubmitBtn" class="button button-primary" value="unlock">Sign in</button></div></form></dialog>
   <dialog id="adminInviteDialog"><form id="acceptAdminInviteForm"><h2>Create your admin access</h2><p>Enter your name exactly as it appears in GHIN and choose a private PIN. Your login username will be assigned as first.last. The person who sent this link cannot see your PIN.</p><label>Name (match GHIN)<input id="invitedAdminName" type="text" maxlength="40" autocomplete="name" required></label><label>Choose a PIN<input id="invitedAdminPin" type="password" inputmode="numeric" minlength="4" maxlength="10" pattern="[0-9]{4,10}" autocomplete="new-password" required></label><label>Confirm PIN<input id="invitedAdminPinConfirm" type="password" inputmode="numeric" minlength="4" maxlength="10" pattern="[0-9]{4,10}" autocomplete="new-password" required></label><p id="adminInviteError" class="validation" role="alert" hidden></p><div class="dialog-actions"><button id="cancelAdminInviteBtn" class="button button-quiet" type="button">Cancel</button><button id="acceptAdminInviteBtn" class="button button-primary" type="submit">Create admin access</button></div></form></dialog>
@@ -179,6 +195,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <template id="playerRowTemplate"><article class="player-row"><span class="player-number" aria-hidden="true"></span><label class="player-name-field">Name<input class="player-name admin-control" type="text" maxlength="40" placeholder="Player name"></label><div class="handicap-field player-handicap-field"><span class="field-label">GHIN IDX</span><div class="handicap-input-row"><input class="player-ghin admin-control" type="text" maxlength="6" inputmode="decimal" value="0.0" placeholder="12.4" aria-label="GHIN Index"><button class="player-ghin-plus plus-handicap-toggle admin-control" type="button" aria-pressed="false" aria-label="Mark as plus handicap"><span aria-hidden="true">+</span><span class="plus-label">HCP</span></button></div></div><div class="playing-hcp"><span>HDCP</span><strong></strong></div><label class="player-tee-field">Tee<select class="player-tee admin-control"></select></label><label class="player-group-field">Group<select class="player-group admin-control"></select></label><span class="player-type-badge" hidden>Guest</span><label class="not-in-game-toggle"><input class="player-in-game admin-control" type="checkbox">Not in game</label><button class="remove-player icon-button admin-control" type="button" aria-label="Remove player">×</button></article></template>
-  <script src="score-engine.js"></script><script src="round-state.js"></script><script src="leaderboard-sort.js"></script><script src="scorecard-export.js"></script><script src="app.js"></script>
+  <script src="score-engine.js"></script><script src="round-state.js?v=9.27.1"></script><script src="leaderboard-sort.js"></script><script src="scorecard-export.js"></script><script src="app.js?v=9.27.1"></script>
 </body>
 </html>

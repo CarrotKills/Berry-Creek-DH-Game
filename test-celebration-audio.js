@@ -18,7 +18,7 @@ assert.equal(audio.readUInt16LE(34), 16);
 const duration = audio.readUInt32LE(40) / (44_100 * 2);
 assert.ok(duration >= 2.8 && duration <= 3.0, `unexpected eagle-call duration: ${duration}`);
 assert.match(app, /new Audio\("eagle-call\.wav"\)/);
-assert.match(app, /eagleAudio\.play\(\)\.catch\(playEagleFallback\)/);
+assert.match(app, /eagleAudio\.play\(\)\.catch\(\(\) => \{ try \{ playEagleFallback\(\); \} catch/);
 assert.match(html, /rel="preload" href="eagle-call\.wav" as="audio" type="audio\/wav"/);
 assert.match(worker, /"\.\/eagle-call\.wav"/);
 assert.match(server, /"\.wav": "audio\/wav"/);

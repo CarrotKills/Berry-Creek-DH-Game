@@ -4,9 +4,10 @@
   const R = window.BerryCreekRoundState;
   const L = window.BerryCreekLeaderboardSort;
   const X = window.BerryCreekScorecardExport;
-  const APP_VERSION = "9.26.7";
+  const APP_VERSION = "9.27.1";
   const STORAGE_KEY = "berry-creek-tics-v2";
   const QUEUE_KEY = "berry-creek-pending-actions-v1";
+  const SCORE_OUTBOX_KEY = "berry-creek-score-outbox-v1";
   const PREFS_KEY = "berry-creek-device-prefs-v1";
   const SESSION_KEY = "berry-creek-user-session-v1";
   const ANNOUNCEMENT_STORAGE_KEY = "berry-creek-player-announcements-v1";
@@ -41,7 +42,16 @@
   const teeEntries = Object.entries(E.COURSE.tees).filter(([, tee]) => tee.selectable !== false);
   const params = new URLSearchParams(location.search);
   const spectatorMode = params.get("spectator") === "1";
-  let state = loadLocal();
+  let roundBase = loadLocal();
+  let state = roundBase;
+  let latestRoundSnapshot = null;
+  let scoreOutbox = loadScoreOutbox();
+  let submittingScores = false;
+  let submittingScoreId = "";
+  let scoreRetryTimer;
+  let reconnectTimer;
+  let applyingAppUpdate = false;
+  let scoreStorageAvailable = true;
   let connectionMode = "connecting";
   let groupWasChosen = params.has("group");
   let selectedGroup = R.GROUPS.includes(params.get("group")) ? params.get("group") : "A";
@@ -56,7 +66,7 @@
   let eventSource;
   let serviceWorkerRegistration;
   let toastTimer;
-  let authToken = localStorage.getItem(SESSION_KEY) || "";
+  let authToken = readLocalItem(SESSION_KEY) || "";
   let currentUser = null;
   let adminUnlocked = false;
   let currentAdmin = null;
@@ -73,6 +83,11 @@
   let activeSavedRound = null;
   let pendingReuseRound = null;
   let savedPlayerSearch = "";
+  let weekendSignupData = null;
+  let weekendSignupRequest = null;
+  let weekendSignupError = "";
+  let weekendPriorityPlayerId = "";
+  let weekendRosterFilter = null;
   let selectedSavedPlayerId = "";
   let savedRosterGroupSelection = "A";
   let playerEntryMode = "";
@@ -102,7 +117,25 @@
     try { return R.normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY))); }
     catch (_) { return R.defaultState(); }
   }
-  function saveLocal() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  function readLocalItem(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
+  function writeLocalItem(key, value) { try { localStorage.setItem(key, value); return true; } catch (_) { return false; } }
+  function saveLocal() { writeLocalItem(STORAGE_KEY, JSON.stringify(roundBase)); }
+  function loadScoreOutbox() {
+    try {
+      const drafts = JSON.parse(readLocalItem(SCORE_OUTBOX_KEY));
+      return Array.isArray(drafts) ? drafts.filter((item) => item?.id && item.owner && R.GROUPS.includes(item.group) && R.isValidScoreEntry(item.score, item.holeIndex)) : [];
+    } catch (_) { return []; }
+  }
+  function writeScoreOutbox() {
+    scoreStorageAvailable = writeLocalItem(SCORE_OUTBOX_KEY, JSON.stringify(scoreOutbox));
+    return scoreStorageAvailable;
+  }
+  function scoreOwner() {
+    if (scorerLinkLocked && scorerToken) return `link:${scorerRoundId}:${params.get("group") || "A"}`;
+    return currentUser?.id ? `${currentUser.role}:${currentUser.id}` : "";
+  }
+  function rebuildVisibleScores() { state = R.projectPendingScores(roundBase, scoreOutbox, scoreOwner()); }
+  function draftMatchesRound(item) { return item.roundId === roundBase.roundId && (item.epoch || "") === roundBase.scoreEpoch; }
   function loadPreferences() {
     try {
       const { sound = true, display = "normal" } = JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
@@ -160,16 +193,18 @@
 
   async function restoreSession() {
     if (!authToken) return;
+    const token = authToken;
     try {
-      const response = await fetch("/api/auth/session", { headers: { Authorization: `Bearer ${authToken}` }, cache: "no-store" });
+      const response = await fetch("/api/auth/session", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || "Sign-in expired");
+      if (authToken !== token) return;
+      if (response.status === 401) return lockAdminControls();
+      if (!response.ok || !body.account) return;
       currentUser = body.account;
       adminUnlocked = currentUser?.role === "admin";
       currentAdmin = adminUnlocked ? currentUser : null;
-    } catch (_) {
-      lockAdminControls();
-    }
+      rebuildVisibleScores();
+    } catch (_) {} // A dropped connection is not an expired sign-in.
   }
   function loadQueue() {
     try { const value = JSON.parse(localStorage.getItem(QUEUE_KEY)); return Array.isArray(value) ? value : []; }
@@ -250,7 +285,14 @@
     shareTokens = {};
     readinessData = null;
     playerEntryMode = "";
-    localStorage.removeItem(SESSION_KEY);
+    weekendSignupData = null;
+    weekendSignupRequest = null;
+    weekendSignupError = "";
+    weekendPriorityPlayerId = "";
+    weekendRosterFilter = null;
+    renderWeekendSignups();
+    try { localStorage.removeItem(SESSION_KEY); } catch (_) {}
+    rebuildVisibleScores();
   }
 
   function setScoreSyncStatus(playerId, holeIndex, status) {
@@ -368,6 +410,7 @@
     const contexts = {
       setup: `${playerCount} player${playerCount === 1 ? "" : "s"} · ${groupCount} active group${groupCount === 1 ? "" : "s"}`,
       score: `Group ${selectedGroup} · Hole ${selectedHole}`,
+      signups: "Saturday & Sunday games",
       comments: `Hole ${selectedCommentHole} stories`,
       leaderboard: `${savedResults ? "Saved standings" : "All groups"} · ${playerCount} player${playerCount === 1 ? "" : "s"}`,
       tournament: `Event controls · ${playerCount} player${playerCount === 1 ? "" : "s"}`
@@ -405,6 +448,7 @@
   }
 
   function setConnection(mode) {
+    const changed = mode !== connectionMode;
     connectionMode = mode;
     const labels = { connecting: "Connecting", live: "Live · synced", reconnecting: "Reconnecting", offline: "Offline" };
     const status = $("#syncStatus");
@@ -417,6 +461,7 @@
     else foot.textContent = mode === "reconnecting" ? "Trying to restore live scoring…" : "Scores entered offline will sync when the connection returns.";
     renderSavedPlayers();
     renderGroupProgress();
+    if (changed && weekendSignupsVisible()) syncWeekendSignups();
   }
 
   function stampedAction(action, admin) {
@@ -427,8 +472,8 @@
     };
   }
 
-  async function postAction(action, admin) {
-    const headers = { "Content-Type": "application/json", "X-Scoring-Group": selectedGroup };
+  async function postAction(action, admin, { group = selectedGroup, signal } = {}) {
+    const headers = { "Content-Type": "application/json", "X-Scoring-Group": group };
     if (authToken) headers.Authorization = `Bearer ${authToken}`;
     const adminOverride = admin || (adminUnlocked && !scorerLinkLocked && R.isScoringAction(action.type));
     if (adminOverride) {
@@ -436,15 +481,17 @@
     } else if (scorerLinkLocked && scorerToken) {
       headers["X-Scoring-Token"] = scorerToken;
     }
-    const response = await fetch("/api/action", { method: "POST", headers, body: JSON.stringify(action) });
+    const response = await fetch("/api/action", { method: "POST", headers, body: JSON.stringify(action), signal });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       const error = new Error(body.error || "The change was not accepted");
-      error.serverRejected = true;
+      error.serverRejected = response.status < 500 && ![408, 429].includes(response.status);
       error.code = body.code || "";
       error.conflict = body.conflict || null;
+      error.state = body.state;
       throw error;
     }
+    return response.json();
   }
 
   async function databaseRequest(path, options = {}) {
@@ -659,13 +706,24 @@
     }
   }
 
+  function acceptServerState(value) {
+    const snapshot = R.normalizeState(value);
+    if (!R.acceptsRoundSnapshot(latestRoundSnapshot, snapshot)) return false;
+    const changedRound = roundBase.roundId !== snapshot.roundId;
+    latestRoundSnapshot = snapshot;
+    roundBase = snapshot;
+    rebuildVisibleScores();
+    if (changedRound) { groupWasChosen = false; applyUserGroupDefault(true); }
+    if (state.players.length) publicLeaderboard = { source: "active", state, savedAt: "", savedRoundId: "" };
+    saveLocal();
+    return true;
+  }
+
   async function refreshState() {
     const response = await fetch("/api/state", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load round");
-    state = R.normalizeState(await response.json());
-    if (state.players.length) publicLeaderboard = { source: "active", state, savedAt: "", savedRoundId: "" };
-    else await loadPublicLeaderboard({ render: false }).catch(() => { publicLeaderboard = null; });
-    saveLocal();
+    if (!acceptServerState(await response.json())) return;
+    if (!state.players.length) await loadPublicLeaderboard({ render: false }).catch(() => { publicLeaderboard = null; });
     render();
   }
 
@@ -705,7 +763,8 @@
       return false;
     }
     const localAction = stampedAction(action, admin || (adminUnlocked && !scorerLinkLocked && R.isScoringAction(action.type)));
-    state = R.applyAction(state, localAction);
+    roundBase = R.applyAction(roundBase, localAction);
+    rebuildVisibleScores();
     saveLocal();
     render();
     if (connectionMode !== "live") {
@@ -767,6 +826,7 @@
   }
 
   async function connect() {
+    clearTimeout(reconnectTimer);
     if (!location.protocol.startsWith("http")) { setConnection("offline"); return; }
     setConnection(connectionMode === "live" ? "live" : "connecting");
     try {
@@ -777,6 +837,7 @@
       setConnection("live");
       maybeShowPlayerAnnouncement();
       await flushQueue();
+      flushScoreOutbox();
       await loadAdminData();
       eventSource?.close();
       const eventUrl = new URL("/api/events", location.origin);
@@ -791,23 +852,24 @@
       }
       eventSource = new EventSource(eventUrl);
       eventSource.addEventListener("state", (event) => {
-        const previousRoundId = state.roundId;
-        state = R.normalizeState(JSON.parse(event.data));
-        if (state.roundId !== previousRoundId) { groupWasChosen = false; applyUserGroupDefault(true); }
-        if (state.players.length) publicLeaderboard = { source: "active", state, savedAt: "", savedRoundId: "" };
-        else loadPublicLeaderboard().catch(() => {});
-        saveLocal();
+        const accepted = acceptServerState(JSON.parse(event.data));
+        if (accepted && !state.players.length) loadPublicLeaderboard().catch(() => {});
         setConnection("live");
-        render();
+        if (accepted) render();
+        flushScoreOutbox();
       });
       eventSource.addEventListener("presence", (event) => {
         groupPresence = JSON.parse(event.data);
         renderGroupProgress();
       });
-      eventSource.onerror = () => setConnection(navigator.onLine ? "reconnecting" : "offline");
+      eventSource.onerror = () => {
+        setConnection(navigator.onLine ? "reconnecting" : "offline");
+        if (navigator.onLine && eventSource.readyState === EventSource.CLOSED) reconnectTimer = setTimeout(connect, 3000);
+      };
     } catch (_) {
       setConnection(navigator.onLine ? "reconnecting" : "offline");
       render();
+      if (navigator.onLine) reconnectTimer = setTimeout(connect, 3000);
     }
   }
 
@@ -924,6 +986,8 @@
     const status = $("#playerDatabaseStatus");
     const search = $("#savedPlayerSearch");
     if (!list || !status || !search) return;
+    $("#weekendRosterFilter").hidden = !adminUnlocked || !weekendRosterFilter;
+    $("#weekendRosterFilterLabel").textContent = weekendRosterFilter ? `Signup roster: ${weekendDateLabel(weekendRosterFilter.date)}. Choose and add each player to a group.` : "";
     renderIndexUpdateState();
     list.replaceChildren();
     search.disabled = !adminUnlocked || connectionMode !== "live";
@@ -948,9 +1012,9 @@
       return;
     }
     const query = savedPlayerSearch.trim().toLowerCase();
-    const filtered = savedPlayers.filter((player) => player.name.toLowerCase().includes(query));
+    const filtered = savedPlayers.filter((player) => (!weekendRosterFilter || weekendRosterFilter.ids.has(player.id)) && player.name.toLowerCase().includes(query));
     if (selectedSavedPlayerId && !filtered.some((player) => player.id === selectedSavedPlayerId)) selectedSavedPlayerId = "";
-    if (!selectedSavedPlayerId && query && filtered.length === 1 && !state.players.some((player) => player.directoryId === filtered[0].id)) selectedSavedPlayerId = filtered[0].id;
+    if (!selectedSavedPlayerId && (query || weekendRosterFilter) && filtered.length === 1 && !state.players.some((player) => player.directoryId === filtered[0].id)) selectedSavedPlayerId = filtered[0].id;
     const activeCount = savedPlayers.filter((saved) => state.players.some((player) => player.directoryId === saved.id)).length;
     status.textContent = `${savedPlayers.length} saved player${savedPlayers.length === 1 ? "" : "s"} · ${activeCount} in this round`;
     const canEdit = adminUnlocked && connectionMode === "live" && !isLocked();
@@ -1221,7 +1285,7 @@
     eagleAudio.volume = 0.72;
     eagleAudio.pause();
     eagleAudio.currentTime = 0;
-    eagleAudio.play().catch(playEagleFallback);
+    eagleAudio.play().catch(() => { try { playEagleFallback(); } catch (_) {} });
   }
 
   function playBirdieTweets() {
@@ -1264,6 +1328,97 @@
     return blank + numeric + legacy;
   }
 
+  function scoreDraftFor(playerId, holeIndex) {
+    const owner = scoreOwner();
+    return scoreOutbox.slice().reverse().find((item) => item.owner === owner && draftMatchesRound(item) && item.playerId === playerId && item.holeIndex === holeIndex);
+  }
+
+  function renderScoreSync(scoringOnly = false) {
+    try { if (scoringOnly) renderGroupScoring(); else render(); }
+    catch (error) { console.warn("Could not refresh score display:", error.message); }
+  }
+
+  function queueScore(playerId, holeIndex, score, expectedScore) {
+    const owner = scoreOwner();
+    if (!owner) return false;
+    const draft = scoreDraftFor(playerId, holeIndex);
+    const replace = draft && draft.id !== submittingScoreId;
+    scoreOutbox = scoreOutbox.filter((item) => !replace || item.id !== draft.id);
+    scoreOutbox.push({
+      id: makeId(), owner, roundId: state.roundId, epoch: roundBase.scoreEpoch, group: selectedGroup, playerId, holeIndex, score,
+      expectedScore: replace && !draft.error ? draft.expectedScore : expectedScore
+    });
+    if (!writeScoreOutbox()) showToast("This phone couldn't store the score offline. Keep the app open until it says Saved.", "error");
+    rebuildVisibleScores();
+    renderScoreSync();
+    flushScoreOutbox();
+    return true;
+  }
+
+  async function flushScoreOutbox() {
+    if (submittingScores || connectionMode !== "live" || !scoreOwner() || spectatorMode) return;
+    if (!scoreOutbox.some((item) => !item.error && item.owner === scoreOwner() && draftMatchesRound(item))) return;
+    submittingScores = true;
+    clearTimeout(scoreRetryTimer);
+    let retry = false;
+    try {
+      while (connectionMode === "live" && scoreOwner()) {
+        const draft = scoreOutbox.find((item) => !item.error && item.owner === scoreOwner() && draftMatchesRound(item));
+        if (!draft) break;
+        submittingScoreId = draft.id;
+        renderScoreSync(true);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        try {
+          const result = await postAction({ type: "SET_SCORE", payload: {
+            playerId: draft.playerId, holeIndex: draft.holeIndex, score: draft.score,
+            expectedScore: draft.expectedScore, expectedRoundId: draft.roundId, expectedScoreEpoch: draft.epoch || ""
+          } }, false, { group: draft.group, signal: controller.signal });
+          if (result?.state) acceptServerState(result.state);
+          else await refreshState(); // Compatibility with an older server during an update.
+          scoreOutbox = scoreOutbox.filter((item) => item.id !== draft.id);
+          if (draftMatchesRound(draft) && draft.owner === scoreOwner()) setScoreSyncStatus(draft.playerId, draft.holeIndex, "synced");
+        } catch (error) {
+          if (!error.serverRejected) {
+            retry = true;
+            break;
+          }
+          const sameCell = (item) => item.owner === draft.owner && item.roundId === draft.roundId && (item.epoch || "") === (draft.epoch || "") && item.playerId === draft.playerId && item.holeIndex === draft.holeIndex;
+          const latest = scoreOutbox.slice().reverse().find(sameCell);
+          scoreOutbox = scoreOutbox.filter((item) => !sameCell(item) || item.id === latest.id);
+          latest.error = error.message || "The server did not accept this score.";
+          if (error.state) acceptServerState(error.state);
+          else refreshState().catch(() => {});
+          showToast(`Hole ${draft.holeIndex + 1}: a score was not saved. Review it on the scorecard.`, "error");
+        } finally {
+          clearTimeout(timeout);
+          submittingScoreId = "";
+          writeScoreOutbox();
+          rebuildVisibleScores();
+          renderScoreSync();
+        }
+      }
+    } finally {
+      submittingScores = false;
+      if (retry) scoreRetryTimer = setTimeout(flushScoreOutbox, 3000);
+    }
+  }
+
+  async function reviewScore(playerId) {
+    const holeIndex = selectedHole - 1;
+    const draft = scoreDraftFor(playerId, holeIndex);
+    if (!draft?.error) return;
+    if (connectionMode !== "live" || !canScore()) return showToast("Reconnect and sign in as the scorekeeper before reviewing a score.", "error");
+    try { await refreshState(); } catch (_) { return showToast("Could not check the server score. Your entry is still here.", "error"); }
+    const player = roundBase.players.find((item) => item.id === playerId);
+    if (selectedHole !== holeIndex + 1 || draft !== scoreDraftFor(playerId, holeIndex) || !player || !canScore()) return;
+    const serverScore = player.scores[holeIndex];
+    const wanted = draft.score === "" ? "" : draft.score;
+    if (window.confirm(`${player.name} · Hole ${holeIndex + 1}\nServer: ${scoreConflictLabel(serverScore)} · Your entry: ${scoreConflictLabel(wanted)}\n\nChoose OK to retry your entry, or Cancel to leave it for review.`)) {
+      queueScore(playerId, holeIndex, wanted, serverScore);
+    }
+  }
+
   async function setScore(playerId, score) {
     if (!canScore()) return showToast(isLocked() ? "The round is locked." : scorerLinkExpired() ? "This legacy scorekeeper link has expired." : currentUser ? "Only this group's selected scorekeeper or an admin can enter scores." : "Sign in as the selected scorekeeper or an admin to enter scores.", "error");
     const player = state.players.find((item) => item.id === playerId);
@@ -1277,13 +1432,53 @@
     }
     const isNewEagle = E.isInGame(player) && E.isEagle(numeric, par) && !E.isEagle(player?.scores[holeIndex], par);
     const isNewBirdie = E.isInGame(player) && E.isBirdie(numeric, par) && !E.isBirdie(player?.scores[holeIndex], par);
-    if (isNewEagle) playEagleCelebration();
-    else if (isNewBirdie) playBirdieTweets();
-    setScoreSyncStatus(playerId, holeIndex, connectionMode === "live" ? "saving" : "pending");
-    renderGroupScoring();
-    const accepted = await dispatch({ type: "SET_SCORE", payload: { playerId, holeIndex, score: numeric, expectedScore } });
-    setScoreSyncStatus(playerId, holeIndex, accepted ? (connectionMode === "live" ? "synced" : "pending") : "error");
-    renderGroupScoring();
+    if (!queueScore(playerId, holeIndex, numeric, expectedScore)) return;
+    try {
+      if (isNewEagle) playEagleCelebration();
+      else if (isNewBirdie) playBirdieTweets();
+    } catch (_) {} // A phone that blocks audio can still save scores.
+  }
+
+  function patchScoreCards(list, markup, scope) {
+    const template = document.createElement("template");
+    template.innerHTML = markup;
+    if (list.dataset.scoreScope !== scope) {
+      list.dataset.scoreScope = scope;
+      list.replaceChildren(template.content);
+      return;
+    }
+    const nextCards = [...template.content.children];
+    const nextIds = new Set(nextCards.map((card) => card.dataset.playerId));
+    const previousCards = new Map();
+    for (const card of [...list.children]) {
+      if (nextIds.has(card.dataset.playerId)) previousCards.set(card.dataset.playerId, card);
+      else card.remove();
+    }
+    nextCards.forEach((next, index) => {
+      const card = previousCards.get(next.dataset.playerId);
+      if (!card) { list.insertBefore(next, list.children[index] || null); return; }
+      if (card !== list.children[index]) list.insertBefore(card, list.children[index] || null);
+      card.className = next.className;
+      // Never detach a live score select when refreshing the same hole.
+      const select = card.querySelector(".score-select");
+      const incoming = next.querySelector(".score-select");
+      if (select.dataset.scoreOptions !== incoming.dataset.scoreOptions) {
+        select.innerHTML = incoming.innerHTML;
+        select.dataset.scoreOptions = incoming.dataset.scoreOptions;
+      }
+      if (select.value !== incoming.value) select.value = incoming.value;
+      if (select.disabled !== incoming.disabled) select.disabled = incoming.disabled;
+      if (select.getAttribute("aria-label") !== incoming.getAttribute("aria-label")) select.setAttribute("aria-label", incoming.getAttribute("aria-label"));
+      const controls = card.querySelector(".score-card-controls");
+      for (const selector of [".score-card-header", ".net-box", ".kp-toggle", ".sandy-toggle", ".score-write-note", ".touch-confirmation"]) {
+        const oldPart = card.querySelector(selector);
+        const newPart = next.querySelector(selector);
+        if (!newPart) oldPart?.remove();
+        else if (oldPart) { if (oldPart.outerHTML !== newPart.outerHTML) oldPart.replaceWith(newPart); }
+        else if (selector === ".kp-toggle" || selector === ".sandy-toggle") controls.insertBefore(newPart, controls.querySelector(".net-box"));
+        else card.append(newPart);
+      }
+    });
   }
 
   function renderGroupScoring() {
@@ -1307,7 +1502,7 @@
       advanceButton.hidden = !holeComplete || selectedHole >= 18;
       advanceButton.textContent = selectedHole < 18 ? `Continue to Hole ${selectedHole + 1}` : "Round complete";
     });
-    list.innerHTML = players.map((player) => {
+    const markup = players.map((player) => {
       const index = selectedHole - 1;
       const hole = E.holesForPlayer(E.COURSE, player)[index];
       const gross = player.scores[index];
@@ -1325,9 +1520,10 @@
         : kpClaimState === "pending" ? '<span class="prior-kp-note" title="KP Pending · 0 tics">KP Pending</span>' : "";
       const hasSkin = E.skinResult(state.players, E.COURSE, state.settings, index).winnerId === player.id;
       const disabled = canScore() ? "" : "disabled";
-      const sandyDisabled = disabled || (isKpHole && hasKp) ? "disabled" : "";
+      const draft = scoreDraftFor(player.id, index);
+      const sandyDisabled = disabled || (draft && !draft.error) || (isKpHole && hasKp) ? "disabled" : "";
       const kpDisabled = disabled || player.sandies[index] ? "disabled" : "";
-      const syncState = scoreSyncStatus.get(scoreSyncKey(player.id, index));
+      const syncState = draft?.error ? "error" : draft ? (draft.id === submittingScoreId ? "saving" : "pending") : scoreSyncStatus.get(scoreSyncKey(player.id, index));
       const scoreEntered = gross !== "" && gross !== null && gross !== undefined;
       const scoreVisualState = syncState === "error" ? "error" : syncState === "saving" || syncState === "pending" ? "pending" : scoreEntered ? "saved" : "missing";
       const touch = touchFeedback.get(player.id);
@@ -1336,19 +1532,16 @@
       const signedInPlayer = currentRoundPlayer();
       const canChangeScorekeeper = adminUnlocked || (signedInPlayer?.group === selectedGroup && (!scorekeeperId || scorekeeperId === signedInPlayer.id));
       const achievementClass = achievement ? `achievement-tic achievement-tic--${achievement.toLowerCase()}` : "";
-      return `<article class="group-score-card score-${scoreVisualState} ${competitive ? "" : "is-score-only"} ${feedbackKind ? `touch-feedback--${feedbackKind}` : ""}" data-player-id="${player.id}">
+      const legacy = gross != null && !R.isValidScoreEntry(gross, index) ? String(gross) : "";
+      const scoreNote = draft?.error ? `Not saved: ${scoreConflictLabel(draft.score)}. ${draft.error}` : syncState === "saving" ? "Saving…" : syncState === "pending" ? (scoreStorageAvailable ? "On this phone · waiting to sync" : "Waiting to sync · keep this app open") : syncState === "synced" ? "Saved" : "";
+      return `<article class="group-score-card score-${scoreVisualState} ${competitive ? "" : "is-score-only"} ${feedbackKind ? `touch-feedback--${feedbackKind}` : ""}" data-player-id="${esc(player.id)}">
         <header class="score-card-header"><div class="score-player"><div class="score-player-heading"><label class="scorekeeper-toggle" title="Group scorekeeper"><input data-kind="scorekeeper" type="checkbox" ${scorekeeperId === player.id ? "checked" : ""} ${canChangeScorekeeper ? "" : "disabled"}>SK</label><strong>${playerNameHtml(player, state.players.indexOf(player))}</strong></div><span>${esc(teeOf(player).name)} · Hcp ${displayPlayingHandicap(hcp(player))} · ${skinPops > 0 ? `gets ${skinPops === 0.5 ? "1/2" : skinPops}` : skinPops < 0 ? `gives ${Math.abs(skinPops) === 0.5 ? "1/2" : Math.abs(skinPops)}` : "no stroke"}</span>${competitive ? "" : '<span class="score-only-note">Not in the game · score only</span>'}</div><div class="score-card-auto-tics">${achievement ? `<span class="auto-tic ${achievementClass}">${achievement} ✓</span>` : ""}${hasSkin ? '<span class="auto-tic skin-tic">Skin ✓</span>' : ""}${kpNote}</div></header>
-        <div class="score-card-controls"><div class="score-entry-wrap"><select class="score-select" ${disabled} aria-label="${esc(nameOf(player, 0))}'s gross score for Hole ${hole.number}">${scoreOptions(index, gross)}</select></div>${canMarkSandy ? `<label class="tic-toggle compact-tic-toggle sandy-toggle" title="${hasKp ? "Remove KP before marking a Sandy" : "Mark Sandy"}"><input data-kind="sandy" type="checkbox" ${player.sandies[index] ? "checked" : ""} ${sandyDisabled}>SD</label>` : ""}${isKpHole ? `<label class="tic-toggle compact-tic-toggle kp-toggle" title="${player.sandies[index] ? "Remove Sandy before marking KP" : "Mark KP"}"><input data-kind="kp" type="checkbox" ${hasKp ? "checked" : ""} ${kpDisabled}>KP</label>` : ""}<div class="net-box"><span>Match net</span><strong>${net ?? "—"}</strong></div></div>
+        <div class="score-card-controls"><div class="score-entry-wrap"><select class="score-select" ${disabled} data-score-options="${esc(legacy)}" aria-label="${esc(nameOf(player, 0))}'s gross score for Hole ${hole.number}">${scoreOptions(index, gross)}</select></div>${canMarkSandy ? `<label class="tic-toggle compact-tic-toggle sandy-toggle" title="${hasKp ? "Remove KP before marking a Sandy" : "Mark Sandy"}"><input data-kind="sandy" type="checkbox" ${player.sandies[index] ? "checked" : ""} ${sandyDisabled}>SD</label>` : ""}${isKpHole ? `<label class="tic-toggle compact-tic-toggle kp-toggle" title="${player.sandies[index] ? "Remove Sandy before marking KP" : "Mark KP"}"><input data-kind="kp" type="checkbox" ${hasKp ? "checked" : ""} ${kpDisabled}>KP</label>` : ""}<div class="net-box"><span>Match net</span><strong>${net ?? "—"}</strong></div></div>
+        ${scoreNote ? `<div class="score-write-note"><span role="status">${esc(scoreNote)}</span>${draft?.error ? `<button type="button" class="button button-quiet" data-review-score ${disabled}>Review score</button><button type="button" class="button button-quiet" data-dismiss-score>Keep server score</button>` : ""}</div>` : ""}
         ${touch ? `<span class="touch-confirmation touch-confirmation--${touch.kind}" role="status">${touch.kind === "success" ? "✓" : touch.kind === "warning" ? "!" : "×"} ${esc(touch.message)}</span>` : ""}
       </article>`;
     }).join("");
-    list.querySelectorAll(".group-score-card").forEach((card) => {
-      const player = state.players.find((item) => item.id === card.dataset.playerId);
-      card.querySelector(".score-select")?.addEventListener("change", (event) => setScore(player.id, event.target.value));
-      card.querySelector('[data-kind="sandy"]')?.addEventListener("change", (event) => dispatchWithTouchFeedback({ type: "SET_SANDY", payload: { playerId: player.id, holeIndex: selectedHole - 1, value: event.target.checked } }, player.id, event.target.checked ? "Sandy marked" : "Sandy removed"));
-      card.querySelector('[data-kind="kp"]')?.addEventListener("change", (event) => dispatchWithTouchFeedback({ type: "SET_KP", payload: { hole: selectedHole, playerId: player.id, value: event.target.checked } }, player.id, event.target.checked ? "KP marked" : "KP removed"));
-      card.querySelector('[data-kind="scorekeeper"]')?.addEventListener("change", (event) => dispatchWithTouchFeedback({ type: "SET_SCOREKEEPER", payload: { group: selectedGroup, playerId: event.target.checked ? player.id : "" } }, player.id, event.target.checked ? "Scorekeeper assigned" : "Scorekeeper cleared"));
-    });
+    patchScoreCards(list, markup, JSON.stringify([state.roundId, selectedGroup, selectedHole]));
     $("#noGroupPlayers").hidden = players.length > 0;
     list.hidden = players.length === 0;
     renderGroupScorecard(players);
@@ -2384,6 +2577,126 @@
     requestAnimationFrame(updateScrollAffordances);
   }
 
+  function weekendSignupsVisible() { return document.body.dataset.activeView === "signups"; }
+
+  function weekendDateLabel(date) {
+    return new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+  }
+
+  function renderWeekendSignups() {
+    if (!weekendSignupsVisible()) return;
+    const signedIn = Boolean(currentUser && !currentUser.bootstrap);
+    const live = connectionMode === "live";
+    const canManage = signedIn && adminUnlocked;
+    const data = signedIn ? weekendSignupData : null;
+    const busy = Boolean(weekendSignupRequest?.action);
+    const message = !signedIn ? "Sign in with your regular DH Game account to see the rosters and sign up."
+      : !live ? "Connect to the server to refresh a roster or change your signup."
+        : weekendSignupError || (!data ? "Loading weekend rosters…" : !data.canJoin ? "A login linked to a saved player is required to sign up." : "");
+    $("#weekendSignupMessage").textContent = message;
+    $("#weekendSignupMessage").hidden = !message;
+    $("#weekendSignupLoginBtn").hidden = signedIn;
+    $("#refreshWeekendSignupsBtn").hidden = !signedIn;
+    $("#refreshWeekendSignupsBtn").disabled = !live || busy;
+    const expandedRosters = new Set([...document.querySelectorAll("#weekendSignupCards [data-roster-date][open]")].map((item) => item.dataset.rosterDate));
+    $("#weekendSignupCards").innerHTML = (data?.games || []).map((game) => {
+      const date = weekendDateLabel(game.date);
+      const open = game.status === "open";
+      const closed = game.status === "closed";
+      const mine = game.mine;
+      const playerStatus = mine?.status === "waitlisted" ? `Waitlisted · #${mine.position}`
+        : mine?.status === "confirmed" ? (closed || mine.priority ? "Confirmed" : "Confirmed — subject to priority") : "Not signed up";
+      const primary = open && data.canJoin ? `<button class="button ${mine ? "button-quiet" : "button-primary"}" type="button" data-signup-action="${mine ? "leave" : "join"}" data-date="${esc(game.date)}" ${!live || busy ? "disabled" : ""}>${mine ? "Cancel signup" : game.confirmed.length < game.capacity ? "Sign up" : "Request a spot"}</button>` : "";
+      const manage = canManage && (open || closed) ? `<button class="button button-quiet" type="button" data-signup-action="${closed ? "reopen" : "close"}" data-date="${esc(game.date)}" ${!live || busy ? "disabled" : ""}>${closed ? "Reopen signups" : "Close signups"}</button>` : "";
+      const pairings = canManage && closed && game.confirmed.length ? `<button class="button button-primary" type="button" data-signup-action="roster" data-date="${esc(game.date)}" ${!live || busy ? "disabled" : ""}>Use roster for pairings</button>` : "";
+      return `<article class="signup-card"><header><div><p class="kicker">${open ? "Signups open" : closed ? "Signups closed" : `Opens ${weekendDateLabel(game.opens)}`}</p><h3>${date}</h3></div><span class="signup-count">${game.confirmed.length} / ${game.capacity} spots</span></header>
+        <p class="signup-personal-status ${mine?.status === "waitlisted" ? "is-waitlisted" : ""}">${playerStatus}</p>
+        <div class="signup-actions">${primary}${manage}${pairings}</div>
+        <details class="signup-roster-details" data-roster-date="${esc(game.date)}" ${expandedRosters.has(game.date) ? "open" : ""}><summary>Confirmed roster (${game.confirmed.length})</summary>${game.confirmed.length ? `<ol class="signup-roster">${game.confirmed.map((player) => `<li>${esc(player.name)}</li>`).join("")}</ol>` : '<p class="helper">No confirmed players yet.</p>'}</details>
+        <p class="signup-waitlist">${game.waitlistCount} on the waitlist</p>
+        ${canManage && game.waitlist?.length ? `<ol class="signup-roster" aria-label="Waitlist for ${date}">${game.waitlist.map((player) => `<li>${esc(player.name)}</li>`).join("")}</ol>` : ""}</article>`;
+    }).join("");
+    const priorityPanel = $("#weekendPriorityPanel");
+    priorityPanel.hidden = !canManage || !data;
+    if (priorityPanel.hidden) return;
+    const prioritySelect = $("#weekendPriorityPlayer");
+    if (!data.priorityPlayers?.some((player) => player.id === weekendPriorityPlayerId)) weekendPriorityPlayerId = "";
+    const options = '<option value="">Choose a player</option>' + (data.priorityPlayers || []).map((player) => `<option value="${esc(player.id)}">${esc(player.name)}${player.priority ? " · Priority" : ""}</option>`).join("");
+    if (prioritySelect.innerHTML !== options) prioritySelect.innerHTML = options;
+    prioritySelect.value = weekendPriorityPlayerId;
+    prioritySelect.disabled = !live || busy;
+    const unmatched = $("#weekendPriorityUnmatched");
+    unmatched.hidden = !data.unmatched?.length;
+    unmatched.textContent = unmatched.hidden ? "" : `Priority list entries without a unique saved profile: ${data.unmatched.join(", ")}. Check the saved names or set priority manually below.`;
+    renderWeekendPriorityButton();
+  }
+
+  function renderWeekendPriorityButton() {
+    const player = weekendSignupData?.priorityPlayers?.find((item) => item.id === weekendPriorityPlayerId);
+    const button = $("#weekendPriorityToggle");
+    button.disabled = !player || connectionMode !== "live" || Boolean(weekendSignupRequest?.action);
+    button.textContent = !player ? "Choose a player" : player.priority ? "Remove priority" : "Give priority";
+  }
+
+  async function syncWeekendSignups(action = null) {
+    if (!weekendSignupsVisible()) return;
+    if (!currentUser || currentUser.bootstrap || connectionMode !== "live") return renderWeekendSignups();
+    if (weekendSignupRequest?.action || (weekendSignupRequest && !action)) return;
+    const request = { action, token: authToken };
+    const previous = weekendSignupData;
+    weekendSignupRequest = request;
+    if (action || !previous) renderWeekendSignups();
+    let changed = Boolean(action);
+    try {
+      const headers = { Authorization: `Bearer ${request.token}` };
+      if (action) headers["Content-Type"] = "application/json";
+      const response = await fetch("/api/weekend-signups", { method: action ? "POST" : "GET", cache: "no-store", headers, ...(action && { body: JSON.stringify(action) }) });
+      const payload = await response.json().catch(() => ({}));
+      if (weekendSignupRequest !== request || request.token !== authToken) return;
+      if (!response.ok) {
+        if (response.status === 401) {
+          lockAdminControls();
+          render();
+          showToast("Your sign-in expired. Sign in again to view weekend signups.", "error");
+          return;
+        }
+        throw new Error(payload.error || "Could not reach weekend signups.");
+      }
+      changed ||= Boolean(weekendSignupError) || JSON.stringify(previous) !== JSON.stringify(payload);
+      weekendSignupData = payload;
+      weekendSignupError = "";
+      if (weekendSignupsVisible() && action?.action === "join") {
+        const game = payload.games.find((game) => game.date === action.date);
+        if (game?.mine) showToast(game.mine.status === "confirmed" ? `You're confirmed for ${weekendDateLabel(game.date)}.` : `You're #${game.mine.position} on the waitlist for ${weekendDateLabel(game.date)}.`, "success");
+      } else if (weekendSignupsVisible() && action?.action === "leave") {
+        showToast(`Signup cancelled for ${weekendDateLabel(action.date)}.`, "success");
+      } else if (!action && previous && weekendSignupsVisible()) {
+        const bumped = payload.games.find((game) => game.mine?.status === "waitlisted" && previous.games.some((last) => last.date === game.date && last.mine?.status === "confirmed"));
+        if (bumped) showToast(`Your ${weekendDateLabel(bumped.date)} signup moved to the waitlist. You're #${bumped.mine.position}.`, "warning");
+      }
+    } catch (error) {
+      if (weekendSignupRequest !== request || request.token !== authToken) return;
+      weekendSignupError = error.message;
+      changed = true;
+      if (action) showToast(error.message, "error");
+    } finally {
+      if (weekendSignupRequest === request) {
+        weekendSignupRequest = null;
+        if (changed) renderWeekendSignups();
+      }
+    }
+  }
+
+  function useWeekendRoster(game) {
+    if (!adminUnlocked || !game || game.status !== "closed") return;
+    weekendRosterFilter = { date: game.date, ids: new Set(game.confirmed.map((player) => player.id)) };
+    selectedSavedPlayerId = "";
+    savedPlayerSearch = "";
+    renderSavedPlayers();
+    switchView("setup");
+    $("#weekendRosterFilter").scrollIntoView({ block: "center" });
+  }
+
   function switchView(name) {
     if (spectatorMode) name = "leaderboard";
     document.querySelectorAll(".tab").forEach((tab) => {
@@ -2398,6 +2711,10 @@
     });
     document.body.classList.toggle("score-view-active", name === "score");
     document.body.dataset.activeView = name;
+    if (name === "signups") {
+      renderWeekendSignups();
+      syncWeekendSignups();
+    }
     renderRoundIdentity();
     requestAnimationFrame(updateScrollAffordances);
     scheduleHeaderLayout();
@@ -2458,6 +2775,7 @@
   }
 
   async function verifyAdmin() {
+    const signingUp = weekendSignupsVisible();
     const username = $("#loginUsernameInput").value.trim();
     const pin = $("#adminPinInput").value;
     try {
@@ -2475,7 +2793,10 @@
       $("#adminDialog").close();
       render();
       if (adminUnlocked) await loadAdminData();
-      switchView(adminUnlocked && body.setupRequired ? "tournament" : "score");
+      switchView(adminUnlocked && body.setupRequired ? "tournament" : signingUp ? "signups" : "score");
+      rebuildVisibleScores();
+      render();
+      flushScoreOutbox();
       showToast(body.setupRequired ? "Setup access unlocked. Create the first named admin in Settings." : `Signed in as ${currentUser.name}.`, "success");
       maybeShowPlayerAnnouncement();
     } catch (error) {
@@ -2521,8 +2842,7 @@
       if (!window.confirm("Restore this complete backup? This replaces the active round, saved-player database, and saved-round history. A server snapshot of the current data will be created first.")) return;
       const body = await databaseRequest("/api/system-backup/restore", { method: "POST", body: JSON.stringify({ backup }) });
       saveQueue([]);
-      state = R.normalizeState(body.activeRound);
-      saveLocal();
+      acceptServerState(body.activeRound);
       selectedGroup = "A";
       selectedHole = 1;
       selectedCommentHole = 1;
@@ -2846,11 +3166,59 @@
         worker?.addEventListener("statechange", () => { if (worker.state === "installed" && navigator.serviceWorker.controller) $("#updateBanner").hidden = false; });
       });
       let refreshing = false;
-      navigator.serviceWorker.addEventListener("controllerchange", () => { if (!refreshing) { refreshing = true; location.reload(); } });
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (applyingAppUpdate && !refreshing) { refreshing = true; location.reload(); }
+      });
     } catch (_) {}
   }
 
   document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => switchView(tab.dataset.view)));
+  $("#groupScoreList").addEventListener("change", (event) => {
+    const playerId = event.target.closest(".group-score-card")?.dataset.playerId;
+    if (!playerId) return;
+    if (event.target.matches(".score-select")) {
+      setScore(playerId, event.target.value).catch(() => showToast("Score entry was interrupted. Check the player's save status before continuing.", "error"));
+      return;
+    }
+    const checked = event.target.checked;
+    if (event.target.dataset.kind === "sandy") dispatchWithTouchFeedback({ type: "SET_SANDY", payload: { playerId, holeIndex: selectedHole - 1, value: checked } }, playerId, checked ? "Sandy marked" : "Sandy removed");
+    if (event.target.dataset.kind === "kp") dispatchWithTouchFeedback({ type: "SET_KP", payload: { hole: selectedHole, playerId, value: checked } }, playerId, checked ? "KP marked" : "KP removed");
+    if (event.target.dataset.kind === "scorekeeper") dispatchWithTouchFeedback({ type: "SET_SCOREKEEPER", payload: { group: selectedGroup, playerId: checked ? playerId : "" } }, playerId, checked ? "Scorekeeper assigned" : "Scorekeeper cleared");
+  });
+  $("#groupScoreList").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-review-score]");
+    if (button) reviewScore(button.closest(".group-score-card").dataset.playerId);
+    const dismiss = event.target.closest("[data-dismiss-score]");
+    if (!dismiss) return;
+    const draft = scoreDraftFor(dismiss.closest(".group-score-card").dataset.playerId, selectedHole - 1);
+    if (!draft?.error || !window.confirm("Remove your unsaved entry and keep the score already saved on the server?")) return;
+    scoreOutbox = scoreOutbox.filter((item) => item.id !== draft.id);
+    writeScoreOutbox();
+    rebuildVisibleScores();
+    render();
+  });
+  $("#weekendSignupLoginBtn").addEventListener("click", openAdminDialog);
+  $("#refreshWeekendSignupsBtn").addEventListener("click", () => syncWeekendSignups());
+  $("#weekendSignupCards").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-signup-action]");
+    if (!button || button.disabled) return;
+    const { signupAction: action, date } = button.dataset;
+    if (action === "roster") return useWeekendRoster(weekendSignupData?.games.find((game) => game.date === date));
+    if (action === "close" && !window.confirm(`Close ${weekendDateLabel(date)} signups and finalize the roster? Reopen signups to allow changes again.`)) return;
+    if (action === "leave" && !window.confirm(`Cancel your signup for ${weekendDateLabel(date)}? You will lose your original signup position.`)) return;
+    syncWeekendSignups({ action, date });
+  });
+  $("#weekendPriorityPlayer").addEventListener("change", (event) => {
+    weekendPriorityPlayerId = event.target.value;
+    renderWeekendPriorityButton();
+  });
+  $("#weekendPriorityToggle").addEventListener("click", () => {
+    const player = weekendSignupData?.priorityPlayers?.find((item) => item.id === weekendPriorityPlayerId);
+    if (!player || !window.confirm(`${player.priority ? "Remove priority for" : "Give priority to"} ${player.name}? Open weekend rosters will update immediately.`)) return;
+    syncWeekendSignups({ action: "priority", playerId: player.id, priority: !player.priority });
+  });
+  $("#clearWeekendRosterBtn").addEventListener("click", () => { weekendRosterFilter = null; renderSavedPlayers(); });
+  setInterval(() => { if (document.visibilityState === "visible" && weekendSignupsVisible()) syncWeekendSignups(); }, 15000);
   $("#addPlayerBtn").addEventListener("click", () => openPlayerEntry("saved"));
   $("#addGuestBtn").addEventListener("click", () => openPlayerEntry("guest"));
   $("#cancelSavedPlayerBtn").addEventListener("click", closePlayerEntry);
@@ -2980,10 +3348,19 @@
   });
   $("#clearHistoryBtn").addEventListener("click", () => { if (window.confirm("Clear the complete change history?")) dispatch({ type: "CLEAR_AUDIT" }); });
   $("#footerVersionBtn").addEventListener("click", () => { switchView("tournament"); checkVersion(); });
-  $("#installUpdateBtn").addEventListener("click", () => { if (serviceWorkerRegistration?.waiting) serviceWorkerRegistration.waiting.postMessage({ type: "SKIP_WAITING" }); else location.reload(); });
+  $("#installUpdateBtn").addEventListener("click", () => {
+    if (!scoreStorageAvailable || scoreOutbox.some((item) => !item.error && draftMatchesRound(item) && item.owner === scoreOwner())) {
+      return showToast("Wait for your scores to sync before updating the app.", "warning");
+    }
+    applyingAppUpdate = true;
+    if (serviceWorkerRegistration?.waiting) serviceWorkerRegistration.waiting.postMessage({ type: "SKIP_WAITING" });
+    else location.reload();
+  });
   window.addEventListener("online", connect);
   window.addEventListener("offline", () => setConnection("offline"));
   document.addEventListener("visibilitychange", updateLeaderboardWakeLock);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") flushScoreOutbox(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && weekendSignupsVisible()) syncWeekendSignups(); });
   window.addEventListener("orientationchange", updateLeaderboardWakeLock);
   window.addEventListener("resize", updateLeaderboardWakeLock);
   window.addEventListener("scroll", scheduleHeaderLayout, { passive: true });
@@ -3002,7 +3379,7 @@
   openAdminInvitation();
   openPlayerInvitation();
   const initialView = spectatorMode ? "leaderboard" : params.get("view") || "score";
-  if (["setup", "score", "comments", "leaderboard", "tournament"].includes(initialView)) switchView(initialView);
+  if (["setup", "score", "signups", "comments", "leaderboard", "tournament"].includes(initialView)) switchView(initialView);
   connect();
   registerServiceWorker();
   checkVersion();

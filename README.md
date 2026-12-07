@@ -1,5 +1,9 @@
 # Berry Creek DH Game
 
+Version 9.27.1 stabilizes score entry on phones. Scores are recorded on the device before sending, remain visible while waiting for the server, and retry after connection problems. When the server rejects a score, the entry is kept for explicit review. Live updates no longer replace active score dropdowns, and an app update will not trigger a background reload during entry.
+
+Version 9.27.0 adds recurring Saturday and Sunday signups for 20 players each. The app uses the existing player login and durable player database. Priority players can bump the latest confirmed non-priority signup until an admin closes the roster. Admins use the finalized list to choose their own groups.
+
 Version 9.26.7 updates the tee labels to show the new marker colors with their former colors in parentheses, including Combo/Silver/Gold (White/Blue). Scorekeepers enter gross scores from a dropdown (1 through 7, 9, or 11 depending on par) and advance holes manually. Existing tee assignments, handicap data, and saved scores are unchanged.
 
 Version 9.26.6 resolves KPs by group order instead of checkbox time. If a later group has already marked a KP, an earlier group's delayed entry remains recorded as KPM but cannot supplant the later group; selecting a different player within the same group still corrects that group's claim. Removing a claim restores the highest remaining group-order claim.
@@ -119,6 +123,14 @@ Deleting a saved player does not delete that golfer's current-round scores. It o
 7. Select **Lock & Save Round** when every player's 18-hole scorecard is complete. The app identifies any unusual scores by player, hole, score, and par before it locks and saves the historical snapshot. Only an admin can unlock it.
 8. A separate **Save Round** option remains available only after every player has all 18 scores; incomplete rounds cannot be saved.
 9. Before play, open Event readiness in Settings, run the checks, and create a current server snapshot.
+
+## Weekend signups
+
+- The **Signups** tab shows upcoming Saturday and Sunday games only. Each has 20 spots and opens seven calendar days before play, based on Central time. Named admins and players can see the rosters after signing in. Signing up requires a login linked to a saved player; temporary guest logins do not carry into future rounds.
+- The 12 designated priority players are matched to unique saved profiles, without parenthetical nicknames. No one is enrolled automatically. Admins can review unmatched names or change priority in **Signups → Manage signup priority**. The flag follows the saved profile, not the spelling of its name.
+- A late priority signup displaces the newest confirmed non-priority signup when all 20 spots are filled. A displaced player keeps their original signup order on the waitlist. If a spot opens, priority waitlisted players are considered first, with earlier signups first within each tier. Cancelling and rejoining gives the player a new place in line.
+- The confirmed roster updates automatically. Signups stay open through game day unless an admin selects **Close signups**; do that when the roster needs to be final. If needed, an admin can reopen the roster while the game date is still current. Use **Use roster for pairings** on a closed game to filter the saved player list to confirmed players; the admin chooses each group and adds players manually. Closing and filtering never alter the scoring round.
+- Signup entries, priorities, and roster closures share the existing player database and are included in complete backups. Restoring an older backup with no weekend signup section leaves the existing signup records alone.
 
 ## Handicap and tic rules
 

@@ -35,6 +35,32 @@
     return Number.isInteger(strokes) && strokes >= 1 && strokes <= max;
   }
 
+  function acceptsRoundSnapshot(current, incoming) {
+    return !current || Number(incoming.revision) >= Number(current.revision);
+  }
+
+  function projectPendingScores(round, drafts, owner) {
+    if (!owner || !drafts.length) return round;
+    const changes = new Map();
+    for (const draft of drafts) {
+      if (draft.owner !== owner || draft.roundId !== round.roundId || (draft.epoch || "") !== round.scoreEpoch || draft.error || !isValidScoreEntry(draft.score, draft.holeIndex)) continue;
+      if (!changes.has(draft.playerId)) changes.set(draft.playerId, new Map());
+      changes.get(draft.playerId).set(draft.holeIndex, draft.score === "" ? "" : Number(draft.score));
+    }
+    if (!changes.size) return round;
+    return { ...round, players: round.players.map((player) => {
+      const holes = changes.get(player.id);
+      if (!holes) return player;
+      const scores = [...player.scores];
+      const sandies = [...player.sandies];
+      for (const [index, score] of holes) {
+        scores[index] = score;
+        if (score === "" || score > HOLE_PARS[index]) sandies[index] = false;
+      }
+      return { ...player, scores, sandies };
+    }) };
+  }
+
   function newRoundId() {
     return globalThis.crypto?.randomUUID?.() || `round-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
@@ -44,6 +70,7 @@
       version: 8,
       revision: 0,
       roundId: newRoundId(),
+      scoreEpoch: "",
       roundName: "Berry Creek Round",
       date: new Date().toISOString().slice(0, 10),
       settings: { par: 72, allowance: 100, photoEmail: "", kpWinners: {}, kpClaims: {}, scorekeepers: {}, locked: false },
@@ -203,6 +230,7 @@
       ...value,
       version: 8,
       roundId: String(value.roundId || base.roundId),
+      scoreEpoch: String(value.scoreEpoch || ""),
       settings: {
         ...base.settings,
         ...(value.settings || {}),
@@ -584,6 +612,8 @@
     HOLE_PARS,
     scoreEntryLimit,
     isValidScoreEntry,
+    acceptsRoundSnapshot,
+    projectPendingScores,
     ADMIN_ACTIONS,
     SCORING_ACTIONS,
     ACCESS_ACTIONS,

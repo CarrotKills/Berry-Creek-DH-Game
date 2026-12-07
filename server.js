@@ -11,11 +11,12 @@ const PlayerDatabase = require("./player-database.js");
 const RoundHistoryDatabase = require("./round-history-database.js");
 const IndexSheet = require("./index-sheet.js");
 const IndexUpdateSchedule = require("./index-update-schedule.js");
+const { WeekendSignups, upcomingGames, offsetDate } = require("./weekend-signups.js");
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "0.0.0.0";
 const ADMIN_PIN = String(process.env.ADMIN_PIN || "2468");
-const APP_VERSION = "9.26.7";
+const APP_VERSION = "9.27.1";
 const ROOT = __dirname;
 const DEFAULT_DATA_DIR = process.env.PLAYERS_DB_FILE ? path.dirname(path.resolve(process.env.PLAYERS_DB_FILE)) : path.join(ROOT, "data");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -41,6 +42,7 @@ const adminAuthCache = new Map();
 const adminDatabase = new AdminDatabase(ADMIN_DB_FILE);
 const playerDatabase = new PlayerDatabase(PLAYERS_DB_FILE);
 const roundHistoryDatabase = new RoundHistoryDatabase(ROUND_HISTORY_DB_FILE);
+const weekendSignups = new WeekendSignups(playerDatabase.db);
 
 function readState() {
   try { return Round.normalizeState(JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); }
@@ -49,10 +51,10 @@ function readState() {
 
 let state = readState();
 
-function persist() {
+function persist(value = state) {
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
   const temp = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(state, null, 2));
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2));
   fs.renameSync(temp, DATA_FILE);
 }
 
@@ -129,7 +131,8 @@ function buildCompleteBackup(reason = "manual") {
     activeRound: state,
     savedPlayers: playerDatabase.list(),
     playerAccounts: playerDatabase.exportAccounts(),
-    savedRounds: roundHistoryDatabase.exportAll()
+    savedRounds: roundHistoryDatabase.exportAll(),
+    weekendSignups: weekendSignups.exportAll()
   };
 }
 
@@ -148,6 +151,7 @@ function normalizeCompleteBackup(value) {
     activeRound: Round.normalizeState(value.activeRound),
     savedPlayers: value.savedPlayers,
     playerAccounts: Array.isArray(value.playerAccounts) ? value.playerAccounts : null,
+    weekendSignups: value.weekendSignups === undefined ? null : WeekendSignups.validateBackup(value.weekendSignups),
     savedRounds
   };
 }
@@ -200,13 +204,15 @@ function restoreCompleteBackup(value) {
     if (incoming.playerAccounts) playerDatabase.replaceAccounts(incoming.playerAccounts);
     linkedAdmins.forEach((admin) => playerDatabase.retirePlayerAccess(admin.playerId));
     roundHistoryDatabase.replaceAll(incoming.savedRounds);
-    state = incoming.activeRound;
+    if (incoming.weekendSignups) weekendSignups.replaceAll(incoming.weekendSignups);
+    state = { ...incoming.activeRound, scoreEpoch: crypto.randomUUID(), revision: Math.max(state.revision || 0, incoming.activeRound.revision || 0) + 1 };
     persist();
   } catch (error) {
     playerDatabase.replaceAll(previous.savedPlayers);
     playerDatabase.replaceAccounts(previous.playerAccounts || []);
     linkedAdmins.forEach((admin) => playerDatabase.retirePlayerAccess(admin.playerId));
     roundHistoryDatabase.replaceAll(previous.savedRounds);
+    weekendSignups.replaceAll(previous.weekendSignups);
     state = Round.normalizeState(previous.activeRound);
     persist();
     throw error;
@@ -677,6 +683,13 @@ const mime = {
   ".wav": "audio/wav"
 };
 
+const publicAssets = new Set([
+  "index.html", "app.js", "styles.css", "manifest.webmanifest", "service-worker.js", "version.json",
+  "score-engine.js", "round-state.js", "leaderboard-sort.js", "scorecard-export.js", "eagle-call.wav",
+  "app-icon-master.png", "app-icon-32.png", "app-icon-180.png", "app-icon-192.png", "app-icon-512.png",
+  "berry-creek-leader-flower.png", "berry-creek-logo.jpeg"
+]);
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   if (req.method === "GET" && url.pathname === "/api/state") return sendJson(res, 200, state);
@@ -687,6 +700,44 @@ const server = http.createServer(async (req, res) => {
     return latest
       ? sendJson(res, 200, { source: "saved", state: latest.state, savedAt: latest.savedAt, savedRoundId: latest.id })
       : sendJson(res, 200, { source: "empty", state, savedAt: null });
+  }
+
+  if (url.pathname === "/api/weekend-signups") {
+    const account = requestSession(req);
+    if (!account || account.bootstrap) return sendJson(res, 401, { error: "Sign in to view weekend signups." });
+    const isAdmin = account.role === "admin";
+    try {
+      const body = req.method === "POST" ? await readBody(req, 8000) : null;
+      const today = centralDate();
+      const players = playerDatabase.list();
+      const actor = account.accountType !== "guest" ? players.find((player) => player.id === account.playerId) : null;
+      if (req.method === "GET") return sendJson(res, 200, weekendSignups.dashboard(today, actor?.id, isAdmin, players));
+      if (req.method !== "POST") return sendJson(res, 405, { error: "Method not allowed" });
+      if (!["join", "leave", "close", "reopen", "priority"].includes(body?.action)) return sendJson(res, 400, { error: "Unknown signup action." });
+      if (body.action === "priority") {
+        if (!isAdmin) return sendJson(res, 403, { error: "Only admins can manage signup priority." });
+        if (typeof body.priority !== "boolean" || !players.some((player) => player.id === body.playerId)) return sendJson(res, 400, { error: "Choose a saved player and a priority setting." });
+        weekendSignups.seedPriority(players);
+        weekendSignups.setPriority(body.playerId, body.priority);
+      } else {
+        const { date } = body;
+        if (!upcomingGames(today).includes(date) || today < offsetDate(date, -7)) return sendJson(res, 400, { error: "Choose a Saturday or Sunday game with signups open for the week." });
+        if (body.action === "close" || body.action === "reopen") {
+          if (!isAdmin) return sendJson(res, 403, { error: "Only admins can close or reopen signups." });
+          weekendSignups.seedPriority(players);
+          weekendSignups.setClosed(date, body.action === "close");
+        } else {
+          if (!actor) return sendJson(res, 403, { error: "Use a login linked to a saved player to sign up." });
+          if (weekendSignups.isClosed.get(date)) return sendJson(res, 409, { error: "An admin has closed signups for this game." });
+          weekendSignups.setSignup(date, actor, body.action === "join");
+        }
+      }
+      return sendJson(res, 200, weekendSignups.dashboard(today, actor?.id, isAdmin, players));
+    } catch (error) {
+      if (error instanceof SyntaxError || error.message === "Request too large") return sendJson(res, 400, { error: "Invalid signup request." });
+      console.error("Weekend signup request failed:", error.message);
+      return sendJson(res, 500, { error: "The signup roster could not be updated. Please try again." });
+    }
   }
 
   if (req.method === "POST" && url.pathname === "/api/auth/login") {
@@ -1157,7 +1208,11 @@ const server = http.createServer(async (req, res) => {
 
       if (action.type === "SET_SCORE") {
         const payload = action.payload || {};
+        if ((payload.expectedRoundId !== undefined && payload.expectedRoundId !== state.roundId) || (payload.expectedScoreEpoch !== undefined && payload.expectedScoreEpoch !== state.scoreEpoch)) {
+          return sendJson(res, 409, { code: "ROUND_CHANGED", error: "The round was reset or changed before this score could be saved." });
+        }
         const player = state.players.find((item) => item.id === payload.playerId);
+        if (!player) return sendJson(res, 404, { error: "This player is no longer in the round." });
         const holeIndex = Number(payload.holeIndex);
         const maxScore = Round.scoreEntryLimit(holeIndex);
         if (!maxScore) return sendJson(res, 400, { ok: false, error: "Choose a hole from 1 through 18" });
@@ -1174,7 +1229,8 @@ const server = http.createServer(async (req, res) => {
               ok: false,
               code: "SCORE_CONFLICT",
               error: `${player.name.trim() || "This player"}'s Hole ${holeIndex + 1} score changed on another device`,
-              conflict: { playerId: player.id, playerName: player.name, holeIndex, currentScore, attemptedScore }
+              conflict: { playerId: player.id, playerName: player.name, holeIndex, currentScore, attemptedScore },
+              state
             });
           }
         }
@@ -1226,20 +1282,30 @@ const server = http.createServer(async (req, res) => {
       const removedGuest = action.type === "REMOVE_PLAYER" ? state.players.find((player) => player.id === action.payload?.playerId && player.isGuest) : null;
       const previousRoundId = state.roundId;
       if (DESTRUCTIVE_ACTIONS.has(action.type)) createSnapshot(`before-${action.type.toLowerCase().replaceAll("_", "-")}`);
-      state = Round.applyAction(state, serverAction);
+      const updatedState = Round.applyAction(state, serverAction);
+      if (["RESET_SCORES", "START_FROM_SAVED"].includes(action.type)) updatedState.scoreEpoch = crypto.randomUUID();
+      try { persist(updatedState); }
+      catch (error) {
+        if (action.type === "SET_SCORE") {
+          console.error("Could not persist score:", error.message);
+          return sendJson(res, 503, { error: "The server could not save this score yet. The app will retry." });
+        }
+        throw error;
+      }
+      state = updatedState;
       if (removedGuest) playerDatabase.removeGuestAccount(state.roundId, removedGuest.id);
       if (["CLEAR_ROUND", "START_FROM_SAVED"].includes(action.type) && state.roundId !== previousRoundId) playerDatabase.removeGuestAccountsForRound(previousRoundId);
-      persist();
       broadcast();
       broadcastPresence();
-      return sendJson(res, 200, { ok: true, revision: state.revision });
+      return sendJson(res, 200, { ok: true, revision: state.revision, ...(action.type === "SET_SCORE" && { state }) });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
 
   if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { error: "Method not allowed" });
-  const relative = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1));
+  const relative = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+  if (!publicAssets.has(relative)) return sendJson(res, 404, { error: "Not found" });
   const filePath = path.resolve(ROOT, relative);
   if (!filePath.startsWith(ROOT + path.sep)) return sendJson(res, 403, { error: "Forbidden" });
   fs.stat(filePath, (error, stat) => {
