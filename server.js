@@ -21,7 +21,7 @@ function launchArg(flag) {
 const PORT = Number(launchArg("--port") ?? process.env.PORT ?? 8080);
 const HOST = launchArg("--host") || process.env.HOST || "0.0.0.0";
 const ADMIN_PIN = String(process.env.ADMIN_PIN || "2468");
-const APP_VERSION = "9.28.0";
+const APP_VERSION = "9.28.1";
 const ROOT = __dirname;
 const DEFAULT_DATA_DIR = process.env.PLAYERS_DB_FILE ? path.dirname(path.resolve(process.env.PLAYERS_DB_FILE)) : path.join(ROOT, "data");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -698,7 +698,8 @@ const publicAssets = new Set([
   "index.html", "app.js", "styles.css", "manifest.webmanifest", "service-worker.js", "version.json",
   "score-engine.js", "round-state.js", "leaderboard-sort.js", "scorecard-export.js", "live-round-sync.js", "score-input.js", "eagle-call.wav",
   "app-icon-master.png", "app-icon-32.png", "app-icon-180.png", "app-icon-192.png", "app-icon-512.png",
-  "berry-creek-leader-flower.png", "berry-creek-logo.jpeg"
+  "berry-creek-leader-flower.png", "berry-creek-logo.jpeg",
+  "holiday-accents.js", "christmas-hat.svg", "christmas-holly.svg", "christmas-baubles.svg"
 ]);
 
 const server = http.createServer(async (req, res) => {

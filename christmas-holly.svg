@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 56">
+  <defs>
+    <linearGradient id="leaf" x2=".9" y2="1">
+      <stop stop-color="#527a43"/><stop offset="1" stop-color="#103f2d"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#leaf)" stroke="#214c32" stroke-width="1.25" stroke-linejoin="round">
+    <path d="M24 20C32 13 34 7 34 3c6 2 12 3 18 0 4 4 12 6 23 4-7 5-12 11-11 15-9-2-14 0-18 6-6-3-13-4-22-2Z"/>
+    <path d="M23 21C17 17 11 15 4 15c3 5 4 11 1 16 4 4 6 9 5 15 4-2 10 1 13 7 3-9 6-14 11-15-5-4-9-9-11-17Z"/>
+    <path d="M26 22c11 0 16-2 21-6 4 5 9 7 15 7-5 5-7 10-7 16-7-2-12 0-17 5 1-6-3-12-12-16Z"/>
+  </g>
+  <g fill="none" stroke="#a6bb75" stroke-width="1.1" stroke-linecap="round" opacity=".8">
+    <path d="M25 23C41 16 53 12 67 10"/><path d="M20 25c-2 6-2 12 0 18"/><path d="M30 25c9 0 17 2 24 4"/>
+  </g>
+  <g fill="#c52337" stroke="#770d20" stroke-width="1.1">
+    <circle cx="17" cy="20" r="5.1"/><circle cx="25" cy="18" r="5.2"/><circle cx="22.2" cy="26.5" r="5.4"/>
+  </g>
+  <path d="M15.4 18.4l.8-.6m7.2-.9.9-.6m-3.8 8.9 1-.7" stroke="#ffae9d" stroke-width="1.5" stroke-linecap="round"/>
+</svg>

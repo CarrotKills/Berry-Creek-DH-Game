@@ -1,5 +1,7 @@
 # Berry Creek DH Game
 
+Version 9.28.1 adds optional-by-date Christmas accents to the app banner, leaderboard, and hole controls. They automatically disappear at midnight opening December 26, 2026, in Georgetown (Central time), including on installed phones. No server job or second deployment is required. The home-screen icon and all scoring rules stay unchanged.
+
 Version 9.28.0 reduces live scoring traffic on weak connections. New clients receive just the edited score or Sandy and its revision. On a fresh connection, after a gap, or when round structure changes, they receive a compact snapshot. Settings → Change history loads the full log on demand for admins; server backups and archives retain their history. Older installed versions remain compatible until refreshed. No scoring or handicap rules changed.
 
 Version 9.27.1 stabilizes score entry on phones. Scores are recorded on the device before sending, remain visible while waiting for the server, and retry after connection problems. When the server rejects a score, the entry is kept for explicit review. Live updates no longer replace active score dropdowns, and an app update will not trigger a background reload during entry.

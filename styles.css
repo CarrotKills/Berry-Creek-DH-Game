@@ -36,9 +36,11 @@ h1 { margin-bottom: 0; font-family: Georgia, serif; font-size: clamp(1.8rem, 4vw
 h2 { margin-bottom: 0; font-family: Georgia, serif; font-size: clamp(1.35rem, 3vw, 1.8rem); font-weight: 500; }
 h3 { letter-spacing: -0.012em; }
 
-.app-header { background: color-mix(in srgb, var(--paper) 96%, transparent); color: var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.65rem max(1rem, calc((100% - 1180px) / 2)); border-top: 6px solid var(--forest); border-bottom: 1px solid var(--line); backdrop-filter: blur(12px); }
+.app-header { position: relative; background: color-mix(in srgb, var(--paper) 96%, transparent); color: var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.65rem max(1rem, calc((100% - 1180px) / 2)); border-top: 6px solid var(--forest); border-bottom: 1px solid var(--line); backdrop-filter: blur(12px); }
 .brand-lockup { display: flex; align-items: center; gap: 1rem; min-width: 0; }
 .club-logo { width: 76px; height: 76px; object-fit: contain; object-position: center; }
+.brand-logo-art { position: relative; display: block; flex: none; }
+.brand-logo-art .club-logo { display: block; }
 .compact-app-title { display: none; color: var(--forest); font-family: Georgia, serif; font-size: 1.1rem; font-weight: 700; white-space: nowrap; }
 .eyebrow, .kicker { margin-bottom: 0.2rem; text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.72rem; font-weight: 800; }
 .eyebrow { color: var(--forest); }
@@ -68,6 +70,9 @@ main { width: min(1180px, calc(100% - 2rem)); margin: 1.25rem auto 3rem; }
 .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .section-actions, .score-heading-actions { display: flex; align-items: end; gap: 0.65rem; }
 .leaderboard-footer-actions { justify-content: flex-end; margin-top: 1rem; }
+.leaderboard-title-block { width: 100%; }
+.leaderboard-title-line { display: flex; align-items: center; }
+.leaderboard-title-line h2 { flex: 0 0 auto; max-width: 100%; }
 .leaderboard-round-status { margin: 0.7rem 0 0; padding: 0.7rem 0.85rem; border-left: 4px solid var(--forest); border-radius: 0 8px 8px 0; color: var(--ink); background: var(--gold-soft); font-weight: 700; }
 .leaderboard-round-status.is-saved { border-left-color: var(--muted); background: color-mix(in srgb, var(--paper) 82%, var(--line)); }
 .score-heading-actions .player-picker { min-width: min(300px, 42vw); }
@@ -192,7 +197,7 @@ main { width: min(1180px, calc(100% - 2rem)); margin: 1.25rem auto 3rem; }
 .summary-item { padding: 0.8rem; background: var(--paper); border-radius: 10px; text-align: center; }
 .summary-item span { display: block; color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; }
 .summary-item strong { color: var(--forest); font-size: 1.35rem; }
-.hole-nav { display: flex; align-items: end; justify-content: center; gap: 0.65rem; margin-bottom: 0.8rem; }
+.hole-nav { position: relative; display: flex; align-items: end; justify-content: center; gap: 0.65rem; margin-bottom: 0.8rem; }
 .hole-nav label { width: 120px; }
 .mobile-scoring-dock { display: none; }
 .hole-banner { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; margin-bottom: 0.8rem; padding: 0.8rem 1rem; color: #fff; background: var(--forest); border-radius: 10px; }
@@ -799,6 +804,25 @@ body.spectator-mode #kpPanel select { pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .view, .group-score-card, .app-header, dialog, button, .scroll-cue { animation: none !important; transition: none !important; }
+}
+
+/* Decorative only: no added hit targets or changes to the scoring grid. */
+.holiday-accent { display: none; pointer-events: none; }
+.christmas-active .holiday-accent { display: block; }
+.holiday-holly { position: absolute; top: 0; inset-inline-start: max(0px, env(safe-area-inset-left)); z-index: 1; width: clamp(2rem, 4.2vw, 3.65rem); aspect-ratio: 80 / 56; background: url("christmas-holly.svg") center / contain no-repeat; }
+.holiday-hat { position: absolute; inset: 0; background: url("christmas-hat.svg") center / contain no-repeat; }
+.holiday-leaderboard-baubles, .holiday-hole-baubles, .holiday-dock-baubles { background-image: url("christmas-baubles.svg"); background-repeat: repeat-x; }
+.holiday-leaderboard-baubles { flex: 1 1 0; min-width: 0; height: clamp(1.5rem, 3.4vw, 2.375rem); margin-inline-start: clamp(0.4rem, 1.4vw, 1rem); background-size: auto 100%; background-position: left center; mask-image: linear-gradient(to right, #000 calc(100% - 0.65rem), transparent); }
+.holiday-hole-baubles { --offset: 7.6rem; position: absolute; bottom: 0.4rem; width: clamp(0px, calc(50% - var(--offset)), 7rem); height: 1.8rem; background-size: auto 100%; }
+.holiday-hole-baubles.holiday-before { inset-inline-end: calc(50% + var(--offset)); background-position: right center; }
+.holiday-hole-baubles.holiday-after { inset-inline-start: calc(50% + var(--offset)); background-position: left center; }
+.holiday-dock-baubles { position: absolute; top: 0.23rem; width: 2.25rem; height: 1rem; background-size: auto 100%; }
+.holiday-dock-baubles.holiday-before { inset-inline-end: calc(50% + 4.2rem); background-position: right center; }
+.holiday-dock-baubles.holiday-after { inset-inline-start: calc(50% + 4.2rem); background-position: left center; }
+@media (max-width: 760px) {
+  .holiday-holly { width: 1.8rem; }
+  .holiday-hole-baubles { --offset: 7.2rem; bottom: 0.38rem; height: 1.5rem; }
+  body.header-compact .holiday-holly, body.android-device .holiday-holly { width: 1.3rem; }
 }
 
 @media print {
