@@ -74,6 +74,20 @@ class WeekendSignups {
     return missing;
   }
 
+  priorityIds(players) {
+    const rules = this.rules.all();
+    const linked = new Set(rules.map((rule) => rule.seed_key).filter(Boolean));
+    const explicit = new Set(rules.map((rule) => rule.player_id));
+    const priority = new Set(rules.filter((rule) => rule.enabled).map((rule) => rule.player_id));
+    // Same defaults as weekend signups, without writing anything on a standings GET.
+    for (const key of seedNames) {
+      if (linked.has(key)) continue;
+      const matches = players.filter((player) => seedKey(player.name) === key);
+      if (matches.length === 1 && !explicit.has(matches[0].id)) priority.add(matches[0].id);
+    }
+    return priority;
+  }
+
   dashboard(today, playerId, isAdmin, players) {
     const unmatched = this.seedPriority(players);
     const games = upcomingGames(today).map((date) => {

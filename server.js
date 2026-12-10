@@ -10,6 +10,7 @@ const LiveSync = require("./live-round-sync.js");
 const AdminDatabase = require("./admin-database.js");
 const PlayerDatabase = require("./player-database.js");
 const RoundHistoryDatabase = require("./round-history-database.js");
+const Season = require("./season-standings.js");
 const IndexSheet = require("./index-sheet.js");
 const IndexUpdateSchedule = require("./index-update-schedule.js");
 const { WeekendSignups, upcomingGames, offsetDate } = require("./weekend-signups.js");
@@ -21,7 +22,7 @@ function launchArg(flag) {
 const PORT = Number(launchArg("--port") ?? process.env.PORT ?? 8080);
 const HOST = launchArg("--host") || process.env.HOST || "0.0.0.0";
 const ADMIN_PIN = String(process.env.ADMIN_PIN || "2468");
-const APP_VERSION = "9.28.1";
+const APP_VERSION = "9.29.0";
 const ROOT = __dirname;
 const DEFAULT_DATA_DIR = process.env.PLAYERS_DB_FILE ? path.dirname(path.resolve(process.env.PLAYERS_DB_FILE)) : path.join(ROOT, "data");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -48,6 +49,8 @@ const adminDatabase = new AdminDatabase(ADMIN_DB_FILE);
 const playerDatabase = new PlayerDatabase(PLAYERS_DB_FILE);
 const roundHistoryDatabase = new RoundHistoryDatabase(ROUND_HISTORY_DB_FILE);
 const weekendSignups = new WeekendSignups(playerDatabase.db);
+const seasonCache = new Map();
+let seasonArchiveVersion = roundHistoryDatabase.changeVersion;
 
 function readState() {
   try { return Round.normalizeState(JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); }
@@ -98,6 +101,27 @@ function broadcast(patch) {
     if (!client.compact) res.write(legacyMessage ??= eventMessage("state", state));
     else res.write(liveMessage ??= patch ? eventMessage("score", patch) : eventMessage("state", LiveSync.snapshot(state)));
   });
+}
+
+function broadcastSeasonChange() {
+  const signal = eventMessage("season", {});
+  clients.forEach((client, res) => { if (client.compact) res.write(signal); });
+}
+
+function loadSeasonStandings(window) {
+  if (seasonArchiveVersion !== roundHistoryDatabase.changeVersion) {
+    seasonArchiveVersion = roundHistoryDatabase.changeVersion;
+    seasonCache.clear();
+  }
+  let entry = seasonCache.get(window.year);
+  if (!entry || entry.through !== window.through) {
+    const summary = Season.summarizeRounds(roundHistoryDatabase.seasonRounds(window.start, window.through));
+    entry = { through: window.through, summary };
+    if (seasonCache.size >= 4 && !seasonCache.has(window.year)) seasonCache.delete(seasonCache.keys().next().value);
+    seasonCache.set(window.year, entry);
+  }
+  const players = playerDatabase.list();
+  return Season.standingsReport(window, entry.summary, players, weekendSignups.priorityIds(players));
 }
 
 function presencePayload() {
@@ -699,7 +723,7 @@ const publicAssets = new Set([
   "score-engine.js", "round-state.js", "leaderboard-sort.js", "scorecard-export.js", "live-round-sync.js", "score-input.js", "eagle-call.wav",
   "app-icon-master.png", "app-icon-32.png", "app-icon-180.png", "app-icon-192.png", "app-icon-512.png",
   "berry-creek-leader-flower.png", "berry-creek-logo.jpeg",
-  "holiday-accents.js", "christmas-hat.svg", "christmas-holly.svg", "christmas-baubles.svg"
+  "holiday-accents.js", "christmas-hat.svg", "christmas-holly.svg", "christmas-baubles.svg", "season-view.js"
 ]);
 
 const server = http.createServer(async (req, res) => {
@@ -722,6 +746,19 @@ const server = http.createServer(async (req, res) => {
       : sendJson(res, 200, { source: "empty", state: roundPayload(state), savedAt: null });
   }
 
+  if (req.method === "GET" && url.pathname === "/api/season-standings") {
+    const account = requestSession(req);
+    if (!account || account.bootstrap || account.accountType === "guest") return sendJson(res, 401, { error: "Sign in with a player or admin account to view season standings." });
+    const window = Season.seasonWindow(url.searchParams.get("year"), centralDate());
+    if (!window) return sendJson(res, 400, { error: "Choose a season from 2027 onward." });
+    try {
+      return sendJson(res, 200, loadSeasonStandings(window));
+    } catch (error) {
+      console.error("Could not calculate season standings:", error.message);
+      return sendJson(res, 500, { error: "Could not load the season standings. Try again." });
+    }
+  }
+
   if (url.pathname === "/api/weekend-signups") {
     const account = requestSession(req);
     if (!account || account.bootstrap) return sendJson(res, 401, { error: "Sign in to view weekend signups." });
@@ -739,6 +776,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.priority !== "boolean" || !players.some((player) => player.id === body.playerId)) return sendJson(res, 400, { error: "Choose a saved player and a priority setting." });
         weekendSignups.seedPriority(players);
         weekendSignups.setPriority(body.playerId, body.priority);
+        broadcastSeasonChange();
       } else {
         const { date } = body;
         if (!upcomingGames(today).includes(date) || today < offsetDate(date, -7)) return sendJson(res, 400, { error: "Choose a Saturday or Sunday game with signups open for the week." });
@@ -981,6 +1019,7 @@ const server = http.createServer(async (req, res) => {
         recordSystemAudit(adminIdentity.name, "BACKUP_RESTORE", "Restored a complete backup");
         broadcast();
         broadcastPresence();
+        broadcastSeasonChange();
         return sendJson(res, 200, { ok: true, ...result });
       }
       return sendJson(res, 405, { ok: false, error: "Method not allowed" });
@@ -1001,6 +1040,7 @@ const server = http.createServer(async (req, res) => {
         if (preserveBeforeReset) recordSystemAudit(adminIdentity.name, "ROUND_ARCHIVE", `Archived ${state.roundName} before starting a new round`);
         const round = roundHistoryDatabase.create(state, { allowIncomplete: preserveBeforeReset });
         if (!preserveBeforeReset) recordSystemAudit(adminIdentity.name, "ROUND_SAVE", `Saved ${round.roundName} to round history`);
+        if (round.completed) broadcastSeasonChange();
         return sendJson(res, 201, { round });
       }
       if (req.method === "GET" && roundRoute) {
@@ -1011,6 +1051,7 @@ const server = http.createServer(async (req, res) => {
         createSnapshot("before-saved-round-delete");
         const round = roundHistoryDatabase.remove(decodeURIComponent(roundRoute[1]));
         recordSystemAudit(adminIdentity.name, "ROUND_DELETE", `Deleted saved round ${round.roundName}`);
+        if (round.completed) broadcastSeasonChange();
         return sendJson(res, 200, { ok: true, round });
       }
       return sendJson(res, 405, { ok: false, error: "Method not allowed" });

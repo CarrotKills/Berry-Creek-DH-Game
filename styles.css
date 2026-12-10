@@ -73,6 +73,47 @@ main { width: min(1180px, calc(100% - 2rem)); margin: 1.25rem auto 3rem; }
 .leaderboard-title-block { width: 100%; }
 .leaderboard-title-line { display: flex; align-items: center; }
 .leaderboard-title-line h2 { flex: 0 0 auto; max-width: 100%; }
+.leaderboard-mode { display: inline-flex; gap: 0.25rem; padding: 0.2rem; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.leaderboard-mode[hidden], .season-filters[hidden] { display: none; }
+.leaderboard-mode .button { padding: 0.45rem 0.85rem; border: 0; background: transparent; }
+.leaderboard-mode [aria-pressed="true"] { color: #fff; background: var(--forest-2); }
+.season-panel { margin-top: 1rem; }
+.season-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem 1.1rem; }
+.season-heading h3 { margin: 0; font-family: Georgia, serif; font-size: clamp(1.3rem, 3vw, 1.65rem); font-weight: 600; }
+.season-filters { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: end; }
+.season-filters label { min-width: 5.25rem; font-size: 0.875rem; color: var(--muted); }
+.season-filters select { padding: 0.4rem 0.55rem; }
+.season-status { margin: 0.65rem 0; color: var(--muted); font-size: 0.9rem; }
+.season-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.55rem; margin: 0.8rem 0; }
+.season-summary div { padding: 0.7rem 0.8rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.season-summary dt { color: var(--muted); font-weight: 650; font-size: 0.875rem; }
+.season-summary dd { margin: 0.12rem 0 0; color: var(--ink); font-size: 1.3rem; font-weight: 800; }
+.season-table-wrap { overflow: auto; max-height: min(72vh, 720px); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); scrollbar-color: color-mix(in srgb, var(--forest) 48%, var(--line)) transparent; scrollbar-width: thin; }
+.season-table { width: 100%; border-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; font-size: 0.875rem; }
+.season-table th, .season-table td { padding: 0.47rem 0.5rem; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.season-table thead { position: sticky; top: 0; z-index: 3; background: var(--paper); }
+.season-table .season-column-groups th { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.035em; }
+.season-table thead th { padding: 0 0.32rem; background: var(--paper); }
+.season-table thead tr.season-column-groups th { padding: 0.4rem 0.5rem; }
+.season-table thead tr:nth-child(2) th:first-child, .season-table .season-player { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--paper); box-shadow: 1px 0 var(--line); }
+.season-table .season-player { min-width: 9rem; max-width: 13rem; overflow: hidden; text-overflow: ellipsis; }
+.season-table thead button { display: inline-flex; align-items: center; gap: 0.2rem; min-height: 44px; padding: 0.25rem 0.2rem; color: var(--ink); border: 0; background: transparent; font-size: inherit; font-weight: 750; }
+.season-table thead [aria-sort] button { text-decoration: underline; text-underline-offset: 0.25em; }
+.season-table .season-division-row th { text-align: left; background: var(--forest-2); color: #fff; }
+.season-table .season-tone-skill { background: color-mix(in srgb, #63b8ce 16%, var(--paper)); }
+.season-table .season-tone-sandbag { background: color-mix(in srgb, #e9ad5e 19%, var(--paper)); }
+.season-table .points-positive { color: #176c31; background: #e2f5e6; font-weight: 800; }
+.season-table .points-negative { color: #a30d20; background: #fbe3e7; font-weight: 800; }
+body[data-display="dark"] .season-table .points-positive { color: #8ee0a2; background: #173b21; }
+body[data-display="dark"] .season-table .points-negative { color: #ff9dab; background: #43151b; }
+.season-legend p { margin: 0.65rem 0; }
+.season-download { display: flex; justify-content: flex-end; margin-top: 0.8rem; }
+@media (max-width: 600px) {
+  .season-summary { gap: 0.35rem; }
+  .season-summary div { padding: 0.6rem 0.45rem; }
+  .season-summary dt { min-height: 2.2em; }
+  .season-table .season-player { min-width: 7.25rem; max-width: 9rem; }
+}
 .leaderboard-round-status { margin: 0.7rem 0 0; padding: 0.7rem 0.85rem; border-left: 4px solid var(--forest); border-radius: 0 8px 8px 0; color: var(--ink); background: var(--gold-soft); font-weight: 700; }
 .leaderboard-round-status.is-saved { border-left-color: var(--muted); background: color-mix(in srgb, var(--paper) 82%, var(--line)); }
 .score-heading-actions .player-picker { min-width: min(300px, 42vw); }

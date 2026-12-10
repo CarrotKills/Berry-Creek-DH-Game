@@ -6,11 +6,18 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 
-async function startFixtureServer(t, state) {
+async function startFixtureServer(t, state, { now } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "berry-creek-test-"));
   if (state) fs.writeFileSync(path.join(dir, "round.json"), JSON.stringify(state));
   // Don't inherit real database paths, scheduled jobs, or auth settings.
-  const server = spawn(process.execPath, ["server.js"], {
+  const epoch = Date.parse(now);
+  const args = Number.isFinite(epoch) ? ["-e", `const NativeDate = Date;
+    globalThis.Date = class FixtureDate extends NativeDate {
+      constructor(...args) { super(...(args.length ? args : [${epoch}])); }
+      static now() { return ${epoch}; }
+    };
+    require("./server.js");`] : ["server.js"];
+  const server = spawn(process.execPath, args, {
     cwd: __dirname,
     env: { PATH: process.env.PATH, PORT: "0", HOST: "127.0.0.1", DATA_DIR: dir, ADMIN_PIN: "2468",
       AUTH_SECRET: "throwaway-test-secret-never-used-outside-fixtures", AUTO_INDEX_UPDATE_ENABLED: "false" },

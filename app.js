@@ -6,7 +6,7 @@
   const X = window.BerryCreekScorecardExport;
   const LiveSync = window.BerryCreekLiveSync;
   const { patchScoreCards, bindScoreInputs } = window.BerryCreekScoreInput;
-  const APP_VERSION = "9.28.1";
+  const APP_VERSION = "9.29.0";
   const STORAGE_KEY = "berry-creek-tics-v2";
   const QUEUE_KEY = "berry-creek-pending-actions-v1";
   const SCORE_OUTBOX_KEY = "berry-creek-score-outbox-v1";
@@ -85,6 +85,7 @@
   let savedPlayersLoading = false;
   let savedRounds = [];
   let publicLeaderboard = null;
+  let seasonStandings;
   let leaderboardLoading = false;
   let shareTokens = {};
   let activeSavedRound = null;
@@ -301,6 +302,7 @@
     weekendPriorityPlayerId = "";
     weekendRosterFilter = null;
     renderWeekendSignups();
+    seasonStandings?.reset();
     try { localStorage.removeItem(SESSION_KEY); } catch (_) {}
     rebuildVisibleScores();
   }
@@ -908,6 +910,8 @@
         groupPresence = JSON.parse(event.data);
         renderGroupProgress();
       });
+      eventSource.addEventListener("season", () => seasonStandings?.refresh(true));
+      eventSource.addEventListener("open", () => { if (seasonStandings?.active()) seasonStandings.refresh(true); });
       eventSource.onerror = () => {
         setConnection(navigator.onLine ? "reconnecting" : "offline");
         if (navigator.onLine && eventSource.readyState === EventSource.CLOSED) reconnectTimer = setTimeout(connect, 3000);
@@ -1873,6 +1877,7 @@
   }
 
   function renderLeaderboard({ scoresOnly = false } = {}) {
+    if (seasonStandings?.selected()) return;
     const round = leaderboardRound();
     const saved = leaderboardIsSaved();
     if (!scoresOnly) renderLeaderboardHeaders();
@@ -2774,6 +2779,7 @@
       syncWeekendSignups();
     }
     if (name === "score" || name === "leaderboard" || name === "tournament") renderScoreSync();
+    if (name === "leaderboard") seasonStandings?.refresh();
     if (name === "tournament" && $("#roundAuditPanel").open) loadActiveAudit().catch(() => {});
     renderRoundIdentity();
     requestAnimationFrame(updateScrollAffordances);
@@ -2836,6 +2842,7 @@
 
   async function verifyAdmin() {
     const signingUp = weekendSignupsVisible();
+    const viewingSeason = seasonStandings?.active();
     const username = $("#loginUsernameInput").value.trim();
     const pin = $("#adminPinInput").value;
     try {
@@ -2853,7 +2860,7 @@
       $("#adminDialog").close();
       render();
       if (adminUnlocked) await loadAdminData();
-      switchView(adminUnlocked && body.setupRequired ? "tournament" : signingUp ? "signups" : "score");
+      switchView(adminUnlocked && body.setupRequired ? "tournament" : signingUp ? "signups" : viewingSeason ? "leaderboard" : "score");
       rebuildVisibleScores();
       render();
       flushScoreOutbox();
@@ -3433,6 +3440,9 @@
   document.addEventListener("visibilitychange", updateLeaderboardWakeLock);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") flushScoreOutbox(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && weekendSignupsVisible()) syncWeekendSignups(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && seasonStandings?.active()) seasonStandings.refresh(true);
+  });
   window.addEventListener("orientationchange", updateLeaderboardWakeLock);
   window.addEventListener("resize", updateLeaderboardWakeLock);
   window.addEventListener("scroll", scheduleHeaderLayout, { passive: true });
@@ -3443,6 +3453,15 @@
   if (typeof ResizeObserver === "function") new ResizeObserver(scheduleHeaderHeight).observe($(".app-header"));
 
   document.body.dataset.display = preferences.display;
+  seasonStandings = window.BerryCreekSeasonView.mount({
+    document, spectator: spectatorMode,
+    getToken: () => currentUser && !currentUser.bootstrap && currentUser.accountType !== "guest" ? authToken : "",
+    isVisible: () => document.body.dataset.activeView === "leaderboard",
+    signIn: openAdminDialog,
+    showRound: renderLeaderboard,
+    download: downloadBlob,
+    afterRender: () => requestAnimationFrame(updateScrollAffordances)
+  });
   setupScrollAffordances();
   scheduleHeaderLayout();
   $("#appVersion").textContent = `Version ${APP_VERSION}`;

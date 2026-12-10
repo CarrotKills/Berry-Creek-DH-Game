@@ -37,6 +37,7 @@ function metadataFromRow(row) {
 
 class RoundHistoryDatabase {
   constructor(filePath) {
+    this.changeVersion = 0;
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     this.db = new DatabaseSync(filePath);
     this.db.exec("PRAGMA journal_mode = WAL");
@@ -60,9 +61,29 @@ class RoundHistoryDatabase {
     this.findStatement = this.db.prepare("SELECT * FROM saved_rounds WHERE id = ?");
     this.insertStatement = this.db.prepare("INSERT INTO saved_rounds (id, round_name, round_date, player_count, completed, locked, saved_at, state_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     this.deleteStatement = this.db.prepare("DELETE FROM saved_rounds WHERE id = ?");
+    this.seasonStatement = this.db.prepare(`
+      WITH ranked AS (
+        SELECT id, round_date, saved_at, state_json,
+          ROW_NUMBER() OVER (
+            PARTITION BY COALESCE(NULLIF(json_extract(state_json, '$.roundId'), ''), id)
+            ORDER BY saved_at DESC, rowid DESC
+          ) AS copy_rank
+        FROM saved_rounds WHERE completed = 1 AND json_valid(state_json)
+      )
+      SELECT id, round_date, json_remove(state_json, '$.auditLog', '$.undoStack', '$.holeComments', '$.groupActivity') AS season_state
+      FROM ranked WHERE copy_rank = 1 AND round_date BETWEEN ? AND ?
+      ORDER BY round_date DESC, saved_at DESC, id DESC
+    `);
   }
 
   list() { return this.listStatement.all().map(metadataFromRow); }
+
+  *seasonRounds(start, through) {
+    if (start > through) return;
+    for (const row of this.seasonStatement.iterate(start, through)) {
+      yield { id: row.id, date: row.round_date, state: JSON.parse(row.season_state) };
+    }
+  }
 
   latest() {
     const [mostRecent] = this.list();
@@ -94,6 +115,7 @@ class RoundHistoryDatabase {
       savedAt,
       JSON.stringify(state)
     );
+    this.changeVersion++;
     return this.find(id);
   }
 
@@ -101,6 +123,7 @@ class RoundHistoryDatabase {
     const current = this.find(id);
     if (!current) throw new Error("Saved round not found");
     this.deleteStatement.run(String(id));
+    this.changeVersion++;
     return metadataFromRow({
       id: current.id,
       round_id: current.roundId,
@@ -151,6 +174,7 @@ class RoundHistoryDatabase {
         JSON.stringify(round.state)
       ));
       this.db.exec("COMMIT");
+      this.changeVersion++;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;

@@ -20,6 +20,12 @@
   const SCORING_ACTIONS = new Set(["SET_SCORE", "SET_SANDY", "SET_KP", "UNDO_LAST"]);
   const ACCESS_ACTIONS = new Set(["SET_SCOREKEEPER"]);
   const COMMENT_ACTIONS = new Set(["ADD_HOLE_COMMENT", "DELETE_HOLE_COMMENT"]);
+  const ROUND_DATE_FORMAT = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" });
+
+  function clubDate(now = new Date()) {
+    const parts = Object.fromEntries(ROUND_DATE_FORMAT.formatToParts(now).map(({ type, value }) => [type, value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  }
 
   function scoreEntryLimit(holeIndex) {
     const par = Number.isInteger(holeIndex) ? HOLE_PARS[holeIndex] : undefined;
@@ -72,7 +78,7 @@
       roundId: newRoundId(),
       scoreEpoch: "",
       roundName: "Berry Creek Round",
-      date: new Date().toISOString().slice(0, 10),
+      date: clubDate(),
       settings: { par: 72, allowance: 100, photoEmail: "", kpWinners: {}, kpClaims: {}, scorekeepers: {}, locked: false },
       players: [],
       holeComments: [],

@@ -300,10 +300,10 @@
       .join("");
   }
 
-  function ticSummary(player, players, course, settings) {
+  function ticSummary(player, players, course, settings, computed) {
     const empty = { birdies: 0, eagles: 0, skins: 0, front: 0, frontWeight: 0, back: 0, backWeight: 0, totalNet: 0, totalNetWeight: 0, sandies: 0, kps: 0, kpMarked: 0, total: 0, weightedTics: 0, pointsEarned: 0 };
     if (!isInGame(player)) return empty;
-    const eligiblePlayers = gamePlayers(players);
+    const eligiblePlayers = computed?.eligiblePlayers ?? gamePlayers(players);
     let birdies = 0;
     let eagles = 0;
     let skins = 0;
@@ -314,15 +314,16 @@
       const gross = Number(player.scores[i]);
       if (gross > 0 && gross <= hole.par - 1) birdies += 1;
       if (gross > 0 && gross <= hole.par - 2) eagles += 1;
-      if (skinResult(eligiblePlayers, course, settings, i).winnerId === player.id) skins += 1;
+      const skinWinner = computed ? computed.skinWinners[i] : skinResult(eligiblePlayers, course, settings, i).winnerId;
+      if (skinWinner === player.id) skins += 1;
       if (sandyAllowedForHole(course, i) && player.sandies[i] && gross > 0 && gross <= hole.par) sandies += 1;
       const kpStatus = kpClaimStatus(player, course, settings, i, eligiblePlayers);
       if (kpStatus === "kp") kps += 1;
       if (kpStatus === "marked") kpMarked += 1;
     });
-    const frontLeaders = leaders(eligiblePlayers, course, settings, "front");
-    const backLeaders = leaders(eligiblePlayers, course, settings, "back");
-    const totalLeaders = leaders(eligiblePlayers, course, settings, "total");
+    const frontLeaders = computed?.frontLeaders ?? leaders(eligiblePlayers, course, settings, "front");
+    const backLeaders = computed?.backLeaders ?? leaders(eligiblePlayers, course, settings, "back");
+    const totalLeaders = computed?.totalLeaders ?? leaders(eligiblePlayers, course, settings, "total");
     const front = frontLeaders.includes(player.id) ? 1 : 0;
     const back = backLeaders.includes(player.id) ? 1 : 0;
     const totalNet = totalLeaders.includes(player.id) ? 1 : 0;
@@ -347,6 +348,18 @@
       weightedTics,
       pointsEarned: weightedTics * 0.5
     };
+  }
+
+  function roundTicSummaries(players, course, settings) {
+    const eligiblePlayers = gamePlayers(players);
+    const computed = {
+      eligiblePlayers,
+      skinWinners: course.holes.map((_, index) => skinResult(eligiblePlayers, course, settings, index).winnerId),
+      frontLeaders: leaders(eligiblePlayers, course, settings, "front"),
+      backLeaders: leaders(eligiblePlayers, course, settings, "back"),
+      totalLeaders: leaders(eligiblePlayers, course, settings, "total")
+    };
+    return eligiblePlayers.map((player) => ticSummary(player, eligiblePlayers, course, settings, computed));
   }
 
   function pointsLedger(player, players, course, settings) {
@@ -466,6 +479,7 @@
     kpClaimStatus,
     kpCode,
     ticSummary,
+    roundTicSummaries,
     pointsLedger,
     isRoundComplete,
     settleNetPoints,
