@@ -95,7 +95,7 @@ main { width: min(1180px, calc(100% - 2rem)); margin: 1.25rem auto 3rem; }
 .season-summary dt { color: var(--muted); font-weight: 650; font-size: 0.875rem; }
 .season-summary dd { margin: 0.12rem 0 0; color: var(--ink); font-size: 1.3rem; font-weight: 800; }
 .season-table-wrap { overflow: auto; max-height: min(72vh, 720px); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); scrollbar-color: color-mix(in srgb, var(--forest) 48%, var(--line)) transparent; scrollbar-width: thin; }
-.season-table { --season-text: #000; --season-name-width: clamp(8.75rem, 35vw, 16rem); width: 100%; border-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; font-size: 0.875rem; }
+.season-table { --season-text: #000; --season-name-width: clamp(9.5rem, 36vw, 17rem); width: 100%; border-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; font-size: 0.875rem; }
 body[data-display="dark"] .season-table { --season-text: var(--ink); }
 /* Row headers also hold player names; don't inherit the white text of the scorecard header. */
 .season-table th, .season-table td { color: var(--season-text); padding: 0.55rem 0.65rem; white-space: nowrap; border-bottom: 1px solid var(--line); }
@@ -104,12 +104,12 @@ body[data-display="dark"] .season-table { --season-text: var(--ink); }
 .season-table .season-column-groups th { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.035em; }
 .season-table thead th { padding: 0 0.5rem; background: var(--paper); }
 .season-table thead tr.season-column-groups th { padding: 0.4rem 0.5rem; }
-.season-table th[scope="col"] { min-width: 5rem; }
+.season-table th[scope="col"] { min-width: 6rem; }
 .season-table thead .season-name-heading, .season-table .season-player { position: sticky; left: 0; z-index: 1; min-width: var(--season-name-width); text-align: left; background: var(--paper); box-shadow: 1px 0 var(--line); }
 .season-player-content { display: flex; align-items: center; gap: 0.5rem; inline-size: var(--season-name-width); min-height: 2rem; }
 .season-player-name { display: block; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; font-size: 0.875rem; }
 .season-table thead button { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 48px; padding: 0.5rem 0.12rem; color: inherit; border: 0; background: transparent; font-size: 0.8rem; font-weight: 750; line-height: 1.25; white-space: normal; }
-.season-column-label { min-width: 0; overflow-wrap: anywhere; }
+.season-column-label > span { display: block; white-space: nowrap; }
 .season-bowling-marker { display: inline-grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; border: 1px solid #92621a; border-radius: 50%; background: #ffe8a0; }
 .season-bowling-trophy { display: block; width: 1.65rem; height: 1.65rem; object-fit: contain; }
 .season-table thead [aria-sort] button { text-decoration: underline; text-underline-offset: 0.25em; }
@@ -121,7 +121,8 @@ body[data-display="dark"] .season-table { --season-text: var(--ink); }
 body[data-display="dark"] .season-table .points-positive { color: #8ee0a2; background: #173b21; }
 body[data-display="dark"] .season-table .points-negative { color: #ff9dab; background: #43151b; }
 .season-legend p { margin: 0.65rem 0; }
-.season-download { display: flex; justify-content: flex-end; margin-top: 0.8rem; }
+.season-download { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.4rem 0.8rem; margin-top: 0.8rem; }
+.season-download .helper { margin: 0; }
 @media (max-width: 600px) {
   .season-summary { gap: 0.35rem; }
   .season-summary div { padding: 0.6rem 0.45rem; }

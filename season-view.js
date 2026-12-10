@@ -4,22 +4,22 @@
   const divisions = { associates: "DH Associates", apprentices: "DH Apprentices", guests: "Guests" };
   const columns = [
     { key: "name", label: "Name (nickname)", group: "" },
-    { key: "rounds", label: "Rounds Played", group: "" },
+    { key: "rounds", label: "Rounds Played", lines: ["Rounds", "Played"], group: "" },
     { key: "wins", label: "Won $", group: "" },
     { key: "winRate", label: "Win %", group: "", format: "percent" },
-    { key: "net", label: "YTD Summary", group: "", format: "money" }
+    { key: "net", label: "YTD Summary", lines: ["YTD", "Summary"], group: "", format: "money" }
   ];
   const ticColumns = [
     { key: "eagleTics", label: "Eagles (E)", meaning: "Two tics per eagle or better", group: "Skill Tics (YTD)", tone: "skill" },
     { key: "birdies", label: "Birdies (B)", group: "Skill Tics (YTD)", tone: "skill" },
     { key: "sandies", label: "Sandies (SD)", group: "Skill Tics (YTD)", tone: "skill" },
-    { key: "kps", label: "Closest to Pin", meaning: "KPs won", group: "Skill Tics (YTD)", tone: "skill" },
+    { key: "kps", label: "Closest to Pin", lines: ["Closest", "to Pin"], meaning: "KPs won", group: "Skill Tics (YTD)", tone: "skill" },
     { key: "skins", label: "Skins (S)", group: "Sandbag Tics (YTD)", tone: "sandbag" },
-    { key: "netTics", label: "Nets x2 FN,BN,TN", meaning: "Weighted Front, Back, and Total Net tics", group: "Sandbag Tics (YTD)", tone: "sandbag" },
-    { key: "totalTics", label: "Total Tics (YTD)", group: "" },
+    { key: "netTics", label: "Nets x2 FN,BN,TN", lines: ["Nets x2", "FN,BN,TN"], meaning: "Weighted Front, Back, and Total Net tics", group: "Sandbag Tics (YTD)", tone: "sandbag" },
+    { key: "totalTics", label: "Total Tics (YTD)", lines: ["Total Tics", "(YTD)"], group: "" },
     { key: "skillShare", label: "Skill %", group: "", format: "percent", tone: "skill" },
     { key: "sandbagShare", label: "Sandbag%", group: "", format: "percent", tone: "sandbag" },
-    { key: "averageTics", label: "Avg Tics/Round", group: "", format: "average" }
+    { key: "averageTics", label: "Avg Tics/Round", lines: ["Avg", "Tics/Round"], group: "", format: "average" }
   ];
   const money = (value) => `${value < 0 ? "-" : ""}$${Math.abs(value).toLocaleString("en-US")}`;
   const dateLabel = (date, includeYear = false) => new Intl.DateTimeFormat("en-US",
@@ -55,6 +55,19 @@
       const difference = typeof left === "string" ? left.localeCompare(right) : left - right;
       return (descending ? -difference : difference) || byName;
     });
+  }
+
+  function seasonCsv(report, { key = "name", descending = false } = {}) {
+    const cols = reportColumns(report);
+    const lines = [["Section", ...cols.map((col) => col.csv || col.label)], ...Object.keys(divisions).flatMap((division) =>
+      sortRows(report.rows.filter((row) => row.division === division), key, descending).map((row) => [divisions[division],
+        ...cols.map((col) => {
+          const value = valueAt(row, col.key);
+          return col.format === "percent" && value != null ? displayValue(value, col.format) : value;
+        })])),
+    ["BCCC Tips", ...cols.map((col) => col.key === "net" ? report.tips : "")]];
+    // The UTF-8 marker lets desktop Excel open names with accents without an import wizard.
+    return "\uFEFF" + lines.map((line) => line.map(csvCell).join(",")).join("\r\n");
   }
 
   function lowestSeasonNet(rows) {
@@ -125,7 +138,7 @@
           else headers.push({ label: col.group, count: 1, tone: col.tone || "" });
         }
         head.innerHTML = `<tr class="season-column-groups">${headers.map(({ label, count, tone }) => `<th class="season-tone-${tone}" scope="colgroup" colspan="${count}">${label}</th>`).join("")}</tr>
-          <tr>${cols.map((col) => `<th class="season-tone-${col.tone || ""}${col.key === "name" ? " season-name-heading" : ""}" scope="col"><button type="button" data-season-sort="${col.key}" title="${escapeHtml(col.meaning || col.label)}"><span class="season-column-label">${col.label}</span><span aria-hidden="true"></span></button></th>`).join("")}</tr>`;
+          <tr>${cols.map((col) => `<th class="season-tone-${col.tone || ""}${col.key === "name" ? " season-name-heading" : ""}" scope="col"><button type="button" data-season-sort="${col.key}" title="${escapeHtml(col.meaning || col.label)}"><span class="season-column-label">${(col.lines || [col.label]).map((line) => `<span>${escapeHtml(line)}</span>`).join(" ")}</span><span aria-hidden="true"></span></button></th>`).join("")}</tr>`;
         head.dataset.columns = signature;
       }
       if (!cols.some((col) => col.key === order.key)) order = { key: "name", descending: false };
@@ -146,8 +159,8 @@
           ${rows.map((row) => `<tr>${cols.map((col) => {
             const value = valueAt(row, col.key);
             const style = col.format === "money" && value ? value > 0 ? " points-positive" : " points-negative" : "";
-            return col.key === "name" ? `<th scope="row" class="season-player"><div class="season-player-content">${row === seasonLoser ?
-              '<span class="season-bowling-marker" title="Bowling trophy: most money lost this year after winnings"><img class="season-bowling-trophy" src="season-bowling-trophy.webp" width="26" height="26" alt="Bowling trophy"></span>' : ""}<span class="season-player-name">${escapeHtml(value)}</span></div></th>` :
+            return col.key === "name" ? `<th scope="row" class="season-player"><div class="season-player-content"><span class="season-player-name">${escapeHtml(value)}</span>${row === seasonLoser ?
+              '<span class="season-bowling-marker" title="Bowling trophy: most money lost this year after winnings"><img class="season-bowling-trophy" src="season-bowling-trophy.webp" width="26" height="26" alt="Bowling trophy"></span>' : ""}</div></th>` :
               `<td class="season-tone-${col.tone || ""}${style}">${displayValue(value, col.format)}</td>`;
           }).join("")}</tr>`).join("")}</tbody>`);
       }
@@ -182,7 +195,7 @@
       yearOptions();
       $("seasonTips").textContent = money(report.tips);
       $("seasonWeekStatus").textContent = `${dateLabel(report.week)} – ${dateLabel(report.weekEnd)}${report.matchDates.length ? " · Match winnings and losses" : " · No saved match results for this week"}`;
-      $("seasonCsvBtn").disabled = !report.rows.length && !report.tips;
+      $("seasonCsvBtn").disabled = Boolean(request) || (!report.rows.length && !report.tips);
       drawTable(report, reportColumns(report));
       afterRender();
     }
@@ -288,13 +301,8 @@
       draw();
     });
     $("seasonCsvBtn").addEventListener("click", () => {
-      if (!report || (!report.rows.length && !report.tips)) return;
-      const cols = reportColumns(report);
-      const lines = [["Section", ...cols.map((col) => col.csv || col.label)], ...Object.keys(divisions).flatMap((division) =>
-        sortRows(report.rows.filter((row) => row.division === division), order.key, order.descending).map((row) => [divisions[division],
-          ...cols.map((col) => col.format === "percent" ? displayValue(valueAt(row, col.key), col.format) : valueAt(row, col.key))])),
-      ["BCCC Tips", "", "", "", "", report.tips]];
-      download(lines.map((line) => line.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8", `berry-creek-season-${report.year}.csv`);
+      if (!getToken() || request || !report || (!report.rows.length && !report.tips)) return;
+      download(seasonCsv(report, order), "text/csv;charset=utf-8", `berry-creek-season-${report.year}-week-of-${report.week}.csv`);
     });
     root.setInterval(() => {
       if (active() && getToken() && refreshDay !== localDate.format(new Date())) refresh(true);
@@ -302,6 +310,6 @@
     return { active, selected: () => selected, refresh, reset };
   }
 
-  if (typeof module === "object" && module.exports) module.exports = { sortRows, reportColumns, csvCell, lowestSeasonNet };
+  if (typeof module === "object" && module.exports) module.exports = { sortRows, reportColumns, csvCell, lowestSeasonNet, seasonCsv };
   else root.BerryCreekSeasonView = { mount };
 })(globalThis);

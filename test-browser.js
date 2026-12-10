@@ -2,6 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
 const { startFixtureServer } = require("./test-fixtures.js");
 const R = require("./round-state.js");
 
@@ -108,7 +109,24 @@ test("mobile scoring, archive persistence, and readable season standings", { tim
     }), { colors: [textColor, textColor, textColor], nameBackground: paper, nameWrapping: "normal" });
     const trophy = scorer.getByRole("img", { name: "Bowling trophy", exact: true });
     await trophy.waitFor();
-    assert.match(await trophy.locator("xpath=ancestor::th").textContent(), /Second Golfer/);
+    assert.equal(await trophy.evaluate((img) => {
+      const badge = img.parentElement;
+      const name = badge.previousElementSibling;
+      return name?.classList.contains("season-player-name") && name.textContent === "Second Golfer" &&
+        badge.getBoundingClientRect().left >= name.getBoundingClientRect().right;
+    }), true);
+    assert.deepEqual(await scorer.locator(".season-column-label").evaluateAll((labels) => labels.filter((label) => {
+      const lineHeight = parseFloat(getComputedStyle(label).lineHeight);
+      const cell = label.closest("th");
+      return label.getBoundingClientRect().height > 2 * lineHeight + 1 || label.getBoundingClientRect().right > cell.getBoundingClientRect().right;
+    }).map((label) => label.textContent)), []);
   }
+  const [exportFile] = await Promise.all([scorer.waitForEvent("download"), scorer.getByRole("button", { name: "Download season spreadsheet" }).click()]);
+  assert.equal(exportFile.suggestedFilename(), "berry-creek-season-2027-week-of-2026-12-28.csv");
+  const csv = await readFile(await exportFile.path(), "utf8");
+  assert.match(csv, /^\uFEFF"Section","Name \(nickname\)"/);
+  assert.match(csv, /"2027-01-01 Net \$"/);
+  assert.match(csv, /"First Golfer"/);
+  assert.match(csv, /"BCCC Tips"/);
   assert.deepEqual(errors, []);
 });

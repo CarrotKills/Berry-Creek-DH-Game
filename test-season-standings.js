@@ -121,6 +121,21 @@ test("season sorting and export handle no-show rows, zero scores and untrusted n
   assert.deepEqual(cols.map((col) => col.label), ["Name (nickname)", "Rounds Played", "Won $", "Win %", "YTD Summary", "1/1",
     "Eagles (E)", "Birdies (B)", "Sandies (SD)", "Closest to Pin", "Skins (S)", "Nets x2 FN,BN,TN", "Total Tics (YTD)", "Skill %", "Sandbag%", "Avg Tics/Round"]);
   assert.equal(cols.find((col) => col.label === "Closest to Pin").key, "kps");
+  for (const col of cols.filter((col) => col.lines)) {
+    assert.equal(col.lines.join(" "), col.label);
+    assert.equal(col.lines.length, 2);
+  }
+  const csv = View.seasonCsv({ matchDates: ["2027-01-01"], tips: 3, rows: [
+    { name: 'Élan "Ace" Test', division: "apprentices", net: -7, matchNet: [null], winRate: 0.5 },
+    { name: "Guests", division: "guests", net: -2, matchNet: [0] }
+  ] });
+  const [header, apprentice, guests, tips] = csv.split("\r\n");
+  assert.match(header, /^\uFEFF"Section",/);
+  assert.match(header, /"YTD Summary","2027-01-01 Net \$"/);
+  assert.match(apprentice, /^"DH Apprentices","Élan ""Ace"" Test","","","50%","-7","",/);
+  assert.match(guests, /^"Guests","Guests","","","","-2","0",/);
+  assert.match(tips, /^"BCCC Tips","","","","","3",/);
+  assert.equal(tips.split(",").length, cols.length + 1);
 });
 
 async function namedAdminHeaders(base) {
@@ -249,6 +264,7 @@ test("named admin can import once; Central year turnover freezes 2026 and keeps 
   assert.equal(archived.archivedAt, "2027-01-01T06:00:00.000Z");
   assert.equal(archived.roundsCounted, 1, "exclude rounds before handoff and saved after midnight");
   assert.deepEqual(archived.matchDates, ["2026-12-10"]);
+  assert.match(View.seasonCsv(archived), /"2026-12-10 Net \$"/);
   assert.equal((await fetch(base + "/api/rounds/december-match", { method: "DELETE", headers })).status, 200);
   assert.deepEqual(await getArchived(), archived, "the closed report is not recomputed after archive changes");
   const backup = await (await fetch(base + "/api/system-backup", { headers })).json();
