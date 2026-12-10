@@ -10,15 +10,15 @@ function browserTools() {
   catch (cause) { throw new Error("Install Playwright and Chromium using the Browser regression tests instructions in README.md.", { cause }); }
 }
 
-test("mobile sign-in, rapid score saves, a separate live leaderboard, and Lock & Save", { timeout: 45000 }, async (t) => {
+test("mobile scoring, archive persistence, and readable season standings", { timeout: 60000 }, async (t) => {
   const { chromium, devices } = browserTools();
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const fixture = { ...R.defaultState(), roundName: "Browser Fixture Round", players: [
+  const fixture = { ...R.defaultState(), date: "2027-01-01", roundName: "Browser Fixture Round", players: [
     { id: "first", name: "First Golfer", group: "A", scores: ["", ...R.HOLE_PARS.slice(1)] },
     { id: "second", name: "Second Golfer", group: "A", scores: ["", ...R.HOLE_PARS.slice(1)] }
   ] };
-  const base = await startFixtureServer(t, fixture);
+  const base = await startFixtureServer(t, fixture, { now: "2027-01-01T18:00:00Z" });
   const namedAdmin = await fetch(`${base}/api/admins`, { method: "POST",
     headers: { "Content-Type": "application/json", "X-Admin-Pin": "2468" },
     body: JSON.stringify({ name: "Fixture Admin", pin: "5742" }) });
@@ -87,5 +87,28 @@ test("mobile sign-in, rapid score saves, a separate live leaderboard, and Lock &
   await scorer.locator("#savedRoundDialog").getByRole("button", { name: "Close saved round", exact: true }).click();
   await scorer.getByText("Change history", { exact: true }).click();
   await scorer.locator("#auditList").getByText(/saved .* to round history/i).waitFor();
+  for (const [mode, textColor, paper] of [
+    ["normal", "rgb(0, 0, 0)", "rgb(255, 255, 255)"],
+    ["outdoor", "rgb(0, 0, 0)", "rgb(255, 255, 255)"],
+    ["dark", "rgb(255, 255, 255)", "rgb(29, 29, 29)"]
+  ]) {
+    await scorer.getByRole("button", { name: "Settings", exact: true }).click();
+    await scorer.getByLabel("Display mode").selectOption(mode);
+    await scorer.getByRole("button", { name: "Leaderboard", exact: true }).click();
+    const seasonMode = scorer.getByRole("button", { name: "Season Standings", exact: true });
+    if (await seasonMode.getAttribute("aria-pressed") !== "true") await seasonMode.click();
+    await scorer.getByRole("rowheader", { name: "First Golfer", exact: true }).waitFor();
+    assert.deepEqual(await scorer.locator("#seasonTable").evaluate((table) => {
+      const color = (selector) => getComputedStyle(table.querySelector(selector)).color;
+      return {
+        colors: [color(".season-player-name"), color(".season-column-label"), color(".season-division-row th")],
+        nameBackground: getComputedStyle(table.querySelector(".season-player")).backgroundColor,
+        nameWrapping: getComputedStyle(table.querySelector(".season-player-name")).whiteSpace
+      };
+    }), { colors: [textColor, textColor, textColor], nameBackground: paper, nameWrapping: "normal" });
+    const trophy = scorer.getByRole("img", { name: "Bowling trophy", exact: true });
+    await trophy.waitFor();
+    assert.match(await trophy.locator("xpath=ancestor::th").textContent(), /Second Golfer/);
+  }
   assert.deepEqual(errors, []);
 });

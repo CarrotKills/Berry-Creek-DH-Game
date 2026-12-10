@@ -125,7 +125,7 @@
           else headers.push({ label: col.group, count: 1, tone: col.tone || "" });
         }
         head.innerHTML = `<tr class="season-column-groups">${headers.map(({ label, count, tone }) => `<th class="season-tone-${tone}" scope="colgroup" colspan="${count}">${label}</th>`).join("")}</tr>
-          <tr>${cols.map((col) => `<th class="season-tone-${col.tone || ""}${col.key === "name" ? " season-name-heading" : ""}" scope="col"><button type="button" data-season-sort="${col.key}" title="${escapeHtml(col.meaning || col.label)}">${col.label}<span aria-hidden="true"></span></button></th>`).join("")}</tr>`;
+          <tr>${cols.map((col) => `<th class="season-tone-${col.tone || ""}${col.key === "name" ? " season-name-heading" : ""}" scope="col"><button type="button" data-season-sort="${col.key}" title="${escapeHtml(col.meaning || col.label)}"><span class="season-column-label">${col.label}</span><span aria-hidden="true"></span></button></th>`).join("")}</tr>`;
         head.dataset.columns = signature;
       }
       if (!cols.some((col) => col.key === order.key)) order = { key: "name", descending: false };
@@ -146,8 +146,8 @@
           ${rows.map((row) => `<tr>${cols.map((col) => {
             const value = valueAt(row, col.key);
             const style = col.format === "money" && value ? value > 0 ? " points-positive" : " points-negative" : "";
-            return col.key === "name" ? `<th scope="row" class="season-player">${escapeHtml(value)}${row === seasonLoser ?
-              '<img class="season-bowling-trophy" src="season-bowling-trophy.webp" width="22" height="22" alt="Lowest year-to-date net balance" title="Lowest year-to-date net balance">' : ""}</th>` :
+            return col.key === "name" ? `<th scope="row" class="season-player"><div class="season-player-content">${row === seasonLoser ?
+              '<span class="season-bowling-marker" title="Bowling trophy: most money lost this year after winnings"><img class="season-bowling-trophy" src="season-bowling-trophy.webp" width="26" height="26" alt="Bowling trophy"></span>' : ""}<span class="season-player-name">${escapeHtml(value)}</span></div></th>` :
               `<td class="season-tone-${col.tone || ""}${style}">${displayValue(value, col.format)}</td>`;
           }).join("")}</tr>`).join("")}</tbody>`);
       }

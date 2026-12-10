@@ -1,5 +1,7 @@
 # Berry Creek DH Game
 
+Version 9.30.2 fixes Season Standings contrast: player names, section labels, headings, and ordinary values use black on light backgrounds. Dark mode retains readable light text. Long names and headings wrap, and the bowling trophy appears in a larger gold badge before the qualifying golfer's name. Green and red balances and previous imports are unchanged.
+
 Version 9.30.1 opens the season standings as a by-name list, alphabetized within DH Associates and DH Apprentices. Each saved golfer has a named row even before a match is played. Guests remain combined in a single row.
 
 Version 9.30.0 lets a named admin import the one-time **2026 opening standings** file from **Leaderboard → Season Standings → 2026**. Keep that file private; it contains individual results and is not part of this deployable source. After import, the spreadsheet's totals are the opening standings and completed rounds dated **December 10, 2026 or later** are added once. Earlier rounds are not added again. The reported amounts are carried over as supplied, including the Guests row and BCCC Tips.
