@@ -123,6 +123,23 @@ body[data-display="dark"] .season-table .points-negative { color: #ff9dab; backg
 .season-legend p { margin: 0.65rem 0; }
 .season-download { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.4rem 0.8rem; margin-top: 0.8rem; }
 .season-download .helper { margin: 0; }
+.season-report-actions { display: flex; justify-content: flex-end; }
+.season-expanded-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 0.65rem; width: calc(100% - 1rem); height: calc(100% - 1rem); max-width: none; max-height: none; overflow: hidden; padding: 0.75rem; }
+.season-expanded-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.45rem; }
+.season-expanded-header h2 { margin: 0; font-size: clamp(1.1rem, 2vw, 1.65rem); }
+.season-expanded-options, .season-expanded-header .helper { grid-column: 1 / -1; margin: 0; }
+.season-expanded-options { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.season-expanded-options [aria-pressed="true"] { color: #fff; background: var(--forest-2); }
+.season-expanded-scroll { overflow: auto; overscroll-behavior: contain; }
+.season-expanded-frame { position: relative; inline-size: max-content; min-inline-size: 100%; }
+.season-expanded-dialog #seasonReportContent { display: flow-root; }
+.season-expanded-dialog .season-summary { margin-top: 0; }
+.season-expanded-dialog .season-table-wrap { max-height: none; overflow: visible; }
+.season-expanded-dialog .scroll-cue { display: none; }
+.season-expanded-dialog[data-size="fit"] .season-expanded-scroll { overflow: hidden; }
+.season-expanded-dialog[data-size="fit"] .season-expanded-frame { min-inline-size: 0; margin-inline: auto; overflow: hidden; }
+.season-expanded-dialog[data-size="fit"] #seasonReportContent { position: absolute; inset: 0 auto auto 0; inline-size: max-content; transform: scale(var(--season-fit-scale, 1)); transform-origin: top left; }
+.season-expanded-dialog[data-size="fit"] .season-table thead, .season-expanded-dialog[data-size="fit"] .season-table .season-name-heading, .season-expanded-dialog[data-size="fit"] .season-table .season-player { position: static; }
 @media (max-width: 600px) {
   .season-summary { gap: 0.35rem; }
   .season-summary div { padding: 0.6rem 0.45rem; }

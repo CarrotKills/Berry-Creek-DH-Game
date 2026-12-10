@@ -112,6 +112,13 @@ test("season divisions use the app's priority flags, including admin overrides",
   } finally { db.close(); }
 });
 
+test("the expanded standings fit every row and column without enlarging the table", () => {
+  assert.equal(View.reportFitScale(360, 700, 1800, 2400), 0.2, "phone viewport constrained by width");
+  assert.equal(View.reportFitScale(1800, 700, 1800, 2800), 0.25, "long roster constrained by height");
+  assert.equal(View.reportFitScale(2000, 1000, 1600, 900), 1);
+  assert.equal(View.reportFitScale(0, 0, 1600, 900), 1, "safe before the dialog is measured");
+});
+
 test("season sorting and export handle no-show rows, zero scores and untrusted names", () => {
   const rows = [{ name: "No show", matchNet: [null] }, { name: "Even", matchNet: [0] }, { name: "Winner", matchNet: [5] }];
   assert.deepEqual(View.sortRows(rows, "match0", true).map((row) => row.name), ["Winner", "Even", "No show"]);

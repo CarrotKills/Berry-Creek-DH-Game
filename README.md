@@ -1,5 +1,7 @@
 # Berry Creek DH Game
 
+Version 9.30.4 adds **Expand standings** to Season Standings. **Fit whole report** shows all names, rows, columns, and BCCC Tips at once. **Full size** keeps the table readable and sortable with room to scroll in either direction. The selected season and match week stay the same when the report is expanded or closed.
+
 Version 9.30.3 moves the bowling trophy to the right of the player's name and widens the Season Standings columns with headings of no more than two lines. **Download season spreadsheet** exports the selected year's standings and the selected week's match results, including archived years, as an Excel- and Google Sheets-compatible UTF-8 CSV.
 
 Version 9.30.2 fixes Season Standings contrast: player names, section labels, headings, and ordinary values use black on light backgrounds. Dark mode retains readable light text. Long names and headings wrap, and the bowling trophy appears in a larger gold badge before the qualifying golfer's name. Green and red balances and previous imports are unchanged.

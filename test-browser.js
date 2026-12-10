@@ -121,6 +121,23 @@ test("mobile scoring, archive persistence, and readable season standings", { tim
       return label.getBoundingClientRect().height > 2 * lineHeight + 1 || label.getBoundingClientRect().right > cell.getBoundingClientRect().right;
     }).map((label) => label.textContent)), []);
   }
+  const expand = scorer.getByRole("button", { name: "Expand standings" });
+  await expand.click();
+  const expanded = scorer.getByRole("dialog", { name: "2027 Season standings" });
+  await expanded.waitFor();
+  await expanded.getByRole("button", { name: "Fit whole report", pressed: true }).waitFor();
+  assert.equal(await expanded.locator("#seasonExpandedScroll").evaluate((viewport) => {
+    const report = viewport.querySelector("#seasonReportContent").getBoundingClientRect();
+    const visible = viewport.getBoundingClientRect();
+    return report.width > 0 && report.height > 0 && report.right <= visible.right + 1 && report.bottom <= visible.bottom + 1;
+  }), true);
+  await expanded.getByRole("button", { name: "Full size" }).click();
+  await expanded.getByRole("button", { name: "YTD Summary" }).click();
+  assert.equal(await expanded.locator('th[aria-sort="descending"] button').textContent(), "YTD Summary↓");
+  await expanded.getByRole("button", { name: "Close", exact: true }).click();
+  await scorer.locator("#seasonReportHome #seasonTable").waitFor();
+  assert.equal(await scorer.locator('#seasonTable th[aria-sort="descending"] button').textContent(), "YTD Summary↓");
+
   const [exportFile] = await Promise.all([scorer.waitForEvent("download"), scorer.getByRole("button", { name: "Download season spreadsheet" }).click()]);
   assert.equal(exportFile.suggestedFilename(), "berry-creek-season-2027-week-of-2026-12-28.csv");
   const csv = await readFile(await exportFile.path(), "utf8");

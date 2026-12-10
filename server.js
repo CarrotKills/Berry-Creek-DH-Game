@@ -22,7 +22,7 @@ function launchArg(flag) {
 const PORT = Number(launchArg("--port") ?? process.env.PORT ?? 8080);
 const HOST = launchArg("--host") || process.env.HOST || "0.0.0.0";
 const ADMIN_PIN = String(process.env.ADMIN_PIN || "2468");
-const APP_VERSION = "9.30.3";
+const APP_VERSION = "9.30.4";
 const ROOT = __dirname;
 const DEFAULT_DATA_DIR = process.env.PLAYERS_DB_FILE ? path.dirname(path.resolve(process.env.PLAYERS_DB_FILE)) : path.join(ROOT, "data");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);

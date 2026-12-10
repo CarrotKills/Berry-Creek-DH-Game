@@ -10,16 +10,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Berry Creek DH Game</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" sizes="180x180" href="app-icon-180.png?v=9.30.3">
-  <link rel="icon" type="image/png" sizes="32x32" href="app-icon-32.png?v=9.30.3">
+  <link rel="apple-touch-icon" sizes="180x180" href="app-icon-180.png?v=9.30.4">
+  <link rel="icon" type="image/png" sizes="32x32" href="app-icon-32.png?v=9.30.4">
   <link rel="preload" href="eagle-call.wav" as="audio" type="audio/wav">
-  <script src="holiday-accents.js?v=9.30.3"></script>
-  <link rel="stylesheet" href="styles.css?v=9.30.3">
+  <script src="holiday-accents.js?v=9.30.4"></script>
+  <link rel="stylesheet" href="styles.css?v=9.30.4">
 </head>
 <body data-display="normal">
   <header class="app-header">
     <span class="holiday-accent holiday-holly" aria-hidden="true"></span>
-    <div class="brand-lockup"><span class="brand-logo-art"><img class="club-logo" src="app-icon-master.png?v=9.30.3" alt="DH Game golfing character"><span class="holiday-accent holiday-hat" aria-hidden="true"></span></span><div><p class="eyebrow">Live tournament scoring</p><h1>Berry Creek DH Game</h1><span class="compact-app-title" aria-hidden="true">DH Game</span></div></div>
+    <div class="brand-lockup"><span class="brand-logo-art"><img class="club-logo" src="app-icon-master.png?v=9.30.4" alt="DH Game golfing character"><span class="holiday-accent holiday-hat" aria-hidden="true"></span></span><div><p class="eyebrow">Live tournament scoring</p><h1>Berry Creek DH Game</h1><span class="compact-app-title" aria-hidden="true">DH Game</span></div></div>
     <div class="header-actions">
       <span id="spectatorStatus" class="status-pill viewer-pill" hidden>Live leaderboard · View only</span>
       <span id="lockStatus" class="status-pill lock-pill is-active">Round Active</span>
@@ -171,14 +171,17 @@
           <label class="button button-quiet file-button">Import 2026 opening standings<input id="seasonBaselineFile" type="file" accept=".json,application/json"></label>
         </div>
         <div id="seasonResults" hidden>
-          <dl class="season-summary"><div><dt>BCCC Tips</dt><dd id="seasonTips">$0</dd></div></dl>
-          <p id="seasonWeekStatus" class="season-status"></p>
-          <div id="seasonTableArea" class="horizontal-scroll-shell" hidden>
-            <div class="season-table-wrap" data-scroll-surface tabindex="0" role="region" aria-label="Scrollable season standings">
-              <table id="seasonTable" class="season-table"><caption class="visually-hidden">Year-to-date standings and selected match week</caption><thead id="seasonHead"></thead></table>
+          <div class="season-report-actions"><button id="seasonExpandBtn" class="button button-quiet" type="button" aria-haspopup="dialog" aria-controls="seasonExpandedDialog" hidden>Expand standings</button></div>
+          <div id="seasonReportHome"><div id="seasonReportContent">
+            <dl class="season-summary"><div><dt>BCCC Tips</dt><dd id="seasonTips">$0</dd></div></dl>
+            <p id="seasonWeekStatus" class="season-status"></p>
+            <div id="seasonTableArea" class="horizontal-scroll-shell" hidden>
+              <div class="season-table-wrap" data-scroll-surface tabindex="0" role="region" aria-label="Scrollable season standings">
+                <table id="seasonTable" class="season-table"><caption class="visually-hidden">Year-to-date standings and selected match week</caption><thead id="seasonHead"></thead></table>
+              </div>
+              <span class="scroll-cue" aria-hidden="true">Swipe for more <span>→</span></span>
             </div>
-            <span class="scroll-cue" aria-hidden="true">Swipe for more <span>→</span></span>
-          </div>
+          </div></div>
           <details class="leaderboard-legend season-legend"><summary>How standings are calculated</summary>
             <p>A winning round is one with a positive final settlement. An even round counts as played, but not as a win. DH Associates are the current priority players; DH Apprentices are the other non-guest players. The Guests row combines all guest appearances.</p>
             <p>Skill tics: Eagles or better (2 tics each), Birdies, Sandies, and Closest to Pin (KPs). Sandbag tics: Skins and weighted Front, Back and Total Net awards. The dates show what each player won or lost on that week's matches; a dash means no result on that date. BCCC Tips are shown separately.</p>
@@ -213,7 +216,7 @@
         <details id="savedRoundsArchive" class="saved-rounds-archive"><summary><span class="archive-folder-icon" aria-hidden="true"></span><span class="archive-folder-copy"><strong>Saved Rounds Archive</strong><span id="savedRoundsStatus" aria-live="polite">Loading saved rounds…</span></span><span class="archive-open-label" aria-hidden="true">Open</span></summary><div id="savedRoundsList" class="saved-rounds-list"></div></details>
         <div class="historical-tools">
           <article class="control-card"><h3>Complete backups</h3><p>Download or restore the active round, saved-player database, and all historical rounds in one file.</p><div class="tool-row"><button id="completeBackupBtn" class="button button-primary admin-control" data-icon="download" type="button">Download complete backup</button><label class="button button-quiet file-button admin-only-label" data-icon="upload">Restore complete backup<input id="completeRestoreInput" class="admin-control" type="file" accept="application/json"></label></div></article>
-          <article class="control-card"><h3>App version</h3><p><strong id="appVersion">Version 9.30.3</strong><br><span id="versionStatus">Updates are checked automatically when the app opens.</span></p></article>
+          <article class="control-card"><h3>App version</h3><p><strong id="appVersion">Version 9.30.4</strong><br><span id="versionStatus">Updates are checked automatically when the app opens.</span></p></article>
         </div>
       </section>
 
@@ -228,7 +231,22 @@
   </main>
 
   <section id="printReport" class="print-report" aria-hidden="true"></section>
-  <footer><span>Current Berry Creek card · Six groups of five</span><span id="connectionFoot">Connecting to shared scoring…</span><a class="text-button help-documentation-link" href="https://docs.google.com/document/d/1xvEjR70nWH3zNVUma9CtlUr99HZ9q_IY30uq_0Z7_uE/edit?tab=t.0#heading=h.yxw78wa44d8" target="_blank" rel="noopener noreferrer">Help Documentation</a><button id="footerVersionBtn" class="text-button" type="button">App v9.30.3</button></footer>
+  <footer><span>Current Berry Creek card · Six groups of five</span><span id="connectionFoot">Connecting to shared scoring…</span><a class="text-button help-documentation-link" href="https://docs.google.com/document/d/1xvEjR70nWH3zNVUma9CtlUr99HZ9q_IY30uq_0Z7_uE/edit?tab=t.0#heading=h.yxw78wa44d8" target="_blank" rel="noopener noreferrer">Help Documentation</a><button id="footerVersionBtn" class="text-button" type="button">App v9.30.4</button></footer>
+
+  <dialog id="seasonExpandedDialog" class="season-expanded-dialog" aria-labelledby="seasonExpandedTitle">
+    <header class="season-expanded-header">
+      <h2 id="seasonExpandedTitle">Season standings</h2>
+      <button id="seasonExpandedClose" class="button button-quiet" type="button" autofocus>Close</button>
+      <div class="season-expanded-options" role="group" aria-label="Report size">
+        <button id="seasonFitBtn" class="button button-quiet" type="button" aria-pressed="true">Fit whole report</button>
+        <button id="seasonActualBtn" class="button button-quiet" type="button" aria-pressed="false">Full size</button>
+      </div>
+      <p id="seasonExpandedHelp" class="helper" aria-live="polite"></p>
+    </header>
+    <div id="seasonExpandedScroll" class="season-expanded-scroll" tabindex="0" role="region" aria-label="Expanded season report">
+      <div id="seasonExpandedFrame" class="season-expanded-frame"></div>
+    </div>
+  </dialog>
 
   <dialog id="adminDialog"><form method="dialog"><h2>Sign in</h2><p>Players and admins use the same login. Players can browse every group; only a group's selected scorekeeper can enter its scores.</p><label>Username (first.last; e.g. John.Smith)<input id="loginUsernameInput" type="text" minlength="3" maxlength="30" autocomplete="username" placeholder="Existing admins may leave blank once"></label><label>Private PIN<input id="adminPinInput" type="password" inputmode="numeric" autocomplete="current-password" maxlength="10"></label><p id="adminError" class="validation" role="alert" hidden></p><div class="dialog-actions"><button class="button button-quiet" value="cancel">Cancel</button><button id="adminSubmitBtn" class="button button-primary" value="unlock">Sign in</button></div></form></dialog>
   <dialog id="adminInviteDialog"><form id="acceptAdminInviteForm"><h2>Create your admin access</h2><p>Enter your name exactly as it appears in GHIN and choose a private PIN. Your login username will be assigned as first.last. The person who sent this link cannot see your PIN.</p><label>Name (match GHIN)<input id="invitedAdminName" type="text" maxlength="40" autocomplete="name" required></label><label>Choose a PIN<input id="invitedAdminPin" type="password" inputmode="numeric" minlength="4" maxlength="10" pattern="[0-9]{4,10}" autocomplete="new-password" required></label><label>Confirm PIN<input id="invitedAdminPinConfirm" type="password" inputmode="numeric" minlength="4" maxlength="10" pattern="[0-9]{4,10}" autocomplete="new-password" required></label><p id="adminInviteError" class="validation" role="alert" hidden></p><div class="dialog-actions"><button id="cancelAdminInviteBtn" class="button button-quiet" type="button">Cancel</button><button id="acceptAdminInviteBtn" class="button button-primary" type="submit">Create admin access</button></div></form></dialog>
@@ -244,6 +262,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <template id="playerRowTemplate"><article class="player-row"><span class="player-number" aria-hidden="true"></span><label class="player-name-field">Name<input class="player-name admin-control" type="text" maxlength="40" placeholder="Player name"></label><div class="handicap-field player-handicap-field"><span class="field-label">GHIN IDX</span><div class="handicap-input-row"><input class="player-ghin admin-control" type="text" maxlength="6" inputmode="decimal" value="0.0" placeholder="12.4" aria-label="GHIN Index"><button class="player-ghin-plus plus-handicap-toggle admin-control" type="button" aria-pressed="false" aria-label="Mark as plus handicap"><span aria-hidden="true">+</span><span class="plus-label">HCP</span></button></div></div><div class="playing-hcp"><span>HDCP</span><strong></strong></div><label class="player-tee-field">Tee<select class="player-tee admin-control"></select></label><label class="player-group-field">Group<select class="player-group admin-control"></select></label><span class="player-type-badge" hidden>Guest</span><label class="not-in-game-toggle"><input class="player-in-game admin-control" type="checkbox">Not in game</label><button class="remove-player icon-button admin-control" type="button" aria-label="Remove player">×</button></article></template>
-  <script src="score-engine.js"></script><script src="round-state.js?v=9.30.3"></script><script src="leaderboard-sort.js"></script><script src="scorecard-export.js"></script><script src="live-round-sync.js?v=9.30.3"></script><script src="score-input.js?v=9.30.3"></script><script src="season-view.js?v=9.30.3"></script><script src="app.js?v=9.30.3"></script>
+  <script src="score-engine.js"></script><script src="round-state.js?v=9.30.4"></script><script src="leaderboard-sort.js"></script><script src="scorecard-export.js"></script><script src="live-round-sync.js?v=9.30.4"></script><script src="score-input.js?v=9.30.4"></script><script src="season-view.js?v=9.30.4"></script><script src="app.js?v=9.30.4"></script>
 </body>
 </html>

@@ -81,6 +81,11 @@
     return tied ? null : candidate;
   }
 
+  function reportFitScale(availableWidth, availableHeight, reportWidth, reportHeight) {
+    if (Math.min(availableWidth, availableHeight, reportWidth, reportHeight) <= 0) return 1;
+    return Math.min(1, availableWidth / reportWidth, availableHeight / reportHeight);
+  }
+
   function mount({ document, getToken, isVisible, signIn, showRound, download, afterRender, spectator }) {
     const $ = (id) => document.getElementById(id);
     let selected = false;
@@ -96,9 +101,68 @@
     let refreshDay = "";
     const localDate = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" });
     let order = { key: "name", descending: false };
+    const expanded = $("seasonExpandedDialog");
+    const expandedScroll = $("seasonExpandedScroll");
+    const expandedFrame = $("seasonExpandedFrame");
+    const reportContent = $("seasonReportContent");
+    const inlineScroll = $("seasonTableArea").querySelector(".season-table-wrap");
+    let inlinePosition = null;
     if (spectator) $("seasonStandingsMode").parentElement.hidden = true;
 
     function active() { return selected && isVisible(); }
+
+    function fitExpandedReport() {
+      if (!expanded.open || expanded.dataset.size !== "fit") return;
+      const { offsetWidth: width, offsetHeight: height } = reportContent;
+      const { clientWidth, clientHeight } = expandedScroll;
+      const scale = reportFitScale(clientWidth, clientHeight, width, height);
+      expandedFrame.style.setProperty("--season-fit-scale", String(scale));
+      expandedFrame.style.width = `${Math.min(clientWidth, Math.ceil(width * scale))}px`;
+      expandedFrame.style.height = `${Math.min(clientHeight, Math.ceil(height * scale))}px`;
+    }
+
+    const fitObserver = typeof root.ResizeObserver === "function" ? new root.ResizeObserver(fitExpandedReport) : null;
+    if (!fitObserver) root.addEventListener("resize", fitExpandedReport);
+
+    function setExpandedSize(fit) {
+      expanded.dataset.size = fit ? "fit" : "full";
+      $("seasonFitBtn").setAttribute("aria-pressed", String(fit));
+      $("seasonActualBtn").setAttribute("aria-pressed", String(!fit));
+      $("seasonExpandedHelp").textContent = fit ? "All rows and columns at a glance. Switch to Full size to read the details." :
+        "Scroll in either direction to read the full table. Select a heading to sort.";
+      if (fit) fitExpandedReport();
+      else {
+        expandedFrame.style.removeProperty("width");
+        expandedFrame.style.removeProperty("height");
+        expandedFrame.style.removeProperty("--season-fit-scale");
+      }
+      expandedScroll.scrollTo(0, 0);
+    }
+
+    function openExpandedReport() {
+      if (!active() || !getToken() || denied || !report || (!report.rows.length && !report.tips) || expanded.open) return;
+      inlinePosition = { left: inlineScroll.scrollLeft, top: inlineScroll.scrollTop };
+      $("seasonExpandedTitle").textContent = `${report.year} Season standings${report.archivedAt ? " · Archived" : ""}`;
+      expandedFrame.append(reportContent);
+      setExpandedSize(true);
+      expanded.showModal();
+      fitExpandedReport();
+      fitObserver?.observe(expandedScroll);
+      fitObserver?.observe(reportContent);
+    }
+
+    expanded.addEventListener("close", () => {
+      if (expanded.open || !inlinePosition) return;
+      fitObserver?.disconnect();
+      $("seasonReportHome").append(reportContent);
+      inlineScroll.scrollTo(inlinePosition);
+      inlinePosition = null;
+      afterRender();
+    });
+    $("seasonExpandBtn").addEventListener("click", openExpandedReport);
+    $("seasonExpandedClose").addEventListener("click", () => expanded.close());
+    $("seasonFitBtn").addEventListener("click", () => setExpandedSize(true));
+    $("seasonActualBtn").addEventListener("click", () => setExpandedSize(false));
 
     function yearOptions() {
       const select = $("seasonYear");
@@ -169,6 +233,9 @@
 
     function draw() {
       const signedIn = Boolean(getToken()) && !denied;
+      const hasReport = signedIn && report && (report.rows.length > 0 || Boolean(report.tips));
+      $("seasonExpandBtn").hidden = !hasReport;
+      if (expanded.open && (!active() || !hasReport)) expanded.close();
       $("seasonSignInBtn").hidden = signedIn;
       $("seasonRetryBtn").hidden = !signedIn || !failure || Boolean(report);
       $("seasonFilters").hidden = !signedIn || !report;
@@ -197,6 +264,10 @@
       $("seasonWeekStatus").textContent = `${dateLabel(report.week)} – ${dateLabel(report.weekEnd)}${report.matchDates.length ? " · Match winnings and losses" : " · No saved match results for this week"}`;
       $("seasonCsvBtn").disabled = Boolean(request) || (!report.rows.length && !report.tips);
       drawTable(report, reportColumns(report));
+      if (expanded.open) {
+        $("seasonExpandedTitle").textContent = `${report.year} Season standings${report.archivedAt ? " · Archived" : ""}`;
+        fitExpandedReport();
+      }
       afterRender();
     }
 
@@ -245,7 +316,10 @@
       $("roundResultsMode").setAttribute("aria-pressed", String(!open));
       $("seasonStandingsMode").setAttribute("aria-pressed", String(open));
       if (open) refresh();
-      else showRound();
+      else {
+        if (expanded.open) expanded.close();
+        showRound();
+      }
       afterRender();
     }
 
@@ -310,6 +384,6 @@
     return { active, selected: () => selected, refresh, reset };
   }
 
-  if (typeof module === "object" && module.exports) module.exports = { sortRows, reportColumns, csvCell, lowestSeasonNet, seasonCsv };
+  if (typeof module === "object" && module.exports) module.exports = { sortRows, reportColumns, csvCell, lowestSeasonNet, seasonCsv, reportFitScale };
   else root.BerryCreekSeasonView = { mount };
 })(globalThis);
