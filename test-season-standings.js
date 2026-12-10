@@ -26,14 +26,15 @@ const fixturePlayers = [
   player("e", "Fixture Not Playing", { inGame: false, scores: Array(18).fill(1) })
 ];
 
-test("opens January 1, 2027 and preserves distinct calendar-year windows", () => {
+test("starts in December 2026 and preserves distinct calendar-year windows", () => {
   const before = S.seasonWindow(null, "2026-12-31");
-  assert.equal(before.year, 2027);
-  assert.ok(before.through < before.start);
+  assert.equal(before.year, 2026);
+  assert.equal(before.start, "2026-12-10");
   assert.deepEqual(S.seasonWindow("2027", "2028-01-02"), {
-    year: 2027, firstYear: 2027, lastYear: 2028, start: "2027-01-01", through: "2027-12-31"
+    year: 2027, firstYear: 2026, lastYear: 2028, start: "2027-01-01", through: "2027-12-31"
   });
-  assert.equal(S.seasonWindow("2026", "2027-01-01"), null);
+  assert.equal(S.seasonWindow("2026", "2027-01-01").through, "2026-12-31");
+  assert.equal(S.seasonWindow("2025", "2027-01-01"), null);
   assert.equal(S.seasonWindow("20207", "2027-01-01"), null);
   assert.equal(S.seasonWindow("2028", "2027-01-01"), null);
 });
@@ -112,17 +113,17 @@ test("season divisions use the app's priority flags, including admin overrides",
 });
 
 test("season sorting and export handle no-show rows, zero scores and untrusted names", () => {
-  const rows = [{ name: "No show", recentNet: [null] }, { name: "Even", recentNet: [0] }, { name: "Winner", recentNet: [5] }];
-  assert.deepEqual(View.sortRows(rows, "recent0", true).map((row) => row.name), ["Winner", "Even", "No show"]);
+  const rows = [{ name: "No show", matchNet: [null] }, { name: "Even", matchNet: [0] }, { name: "Winner", matchNet: [5] }];
+  assert.deepEqual(View.sortRows(rows, "match0", true).map((row) => row.name), ["Winner", "Even", "No show"]);
   assert.equal(View.csvCell("=1+1"), "\"'=1+1\"");
   assert.equal(View.csvCell(-2), "\"-2\"");
-  assert.ok(View.reportColumns({ recentRounds: [{ date: "2027-01-01", roundName: "First Round" }] }).some((col) => col.label === "Jan 1"));
+  const cols = View.reportColumns({ matchDates: ["2027-01-01"] });
+  assert.deepEqual(cols.map((col) => col.label), ["Name (nickname)", "Rounds Played", "Won $", "Win %", "YTD Summary", "1/1",
+    "Eagles (E)", "Birdies (B)", "Sandies (SD)", "Closest to Pin", "Skins (S)", "Nets x2 FN,BN,TN", "Total Tics (YTD)", "Skill %", "Sandbag%", "Avg Tics/Round"]);
+  assert.equal(cols.find((col) => col.label === "Closest to Pin").key, "kps");
 });
 
-test("an authenticated season report updates after saves, survives a reset, and follows archive deletions", { timeout: 15000 }, async (t) => {
-  const state = round("live", "2027-01-01", fixturePlayers);
-  const base = await startFixtureServer(t, state, { now: "2027-01-02T02:00:00Z" });
-  assert.equal((await fetch(base + "/api/season-standings")).status, 401);
+async function namedAdminHeaders(base) {
   const create = await fetch(base + "/api/admins", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Pin": "2468" },
     body: JSON.stringify({ name: "Fixture Season Admin", pin: "6059" }) });
   assert.equal(create.status, 201);
@@ -131,14 +132,21 @@ test("an authenticated season report updates after saves, survives a reset, and 
     body: JSON.stringify({ username: admin.username, pin: "6059" }) });
   assert.equal(login.status, 200);
   const { token } = await login.json();
-  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+}
+
+test("an authenticated season report updates after saves, survives a reset, and follows archive deletions while open", { timeout: 15000 }, async (t) => {
+  const state = round("live", "2027-01-01", fixturePlayers);
+  const base = await startFixtureServer(t, state, { now: "2027-01-02T02:00:00Z" });
+  assert.equal((await fetch(base + "/api/season-standings")).status, 401);
+  const headers = await namedAdminHeaders(base);
   const get = async () => {
     const response = await fetch(base + "/api/season-standings", { headers });
     assert.equal(response.status, 200);
     return response.json();
   };
   assert.equal((await get()).roundsCounted, 0, "a complete but unsaved round does not count");
-  assert.equal((await fetch(base + "/api/season-standings?year=2026", { headers })).status, 400);
+  assert.equal((await fetch(base + "/api/season-standings?year=2025", { headers })).status, 400);
   const save = async () => {
     const response = await fetch(base + "/api/rounds", { method: "POST", headers, body: "{}" });
     assert.equal(response.status, 201);
@@ -160,4 +168,108 @@ test("an authenticated season report updates after saves, survives a reset, and 
     assert.equal(response.status, 200);
   }
   assert.equal((await get()).roundsCounted, 0);
+});
+
+const opening = {
+  format: "berry-creek-season-baseline", version: 1, year: 2026, source: "Test opening ledger", trackingFrom: "2026-12-10",
+  tips: 74, recentDates: ["2026-12-06", "2026-12-03"],
+  associates: [["Fixture (Nickname) Old Name", 11, 6, -21, 4, 11, 3, 7, 10, 11, 2, -5]],
+  apprentices: [["Fixture Apprentice", 9, 4, 50, 0, 5, 0, 3, 2, 4, null, 3]],
+  guests: [["Guests", 15, 6, -200, 0, 6, 2, 1, 3, 4, -9, 4]]
+};
+const buildArchive = (records) => (dir) => {
+  const db = new RoundHistory(path.join(dir, "rounds.sqlite"));
+  try { db.replaceAll(records); } finally { db.close(); }
+};
+
+test("2026 carry-in merges stable golfers and guests, only the selected week's dates appear, and YTD is unchanged by week selection", () => {
+  const directory = [{ id: "a-directory", name: "Fixture Old Name" }];
+  const baseline = S.linkBaseline(S.validateBaseline(opening), directory);
+  directory[0].name = "Fixture Renamed";
+  const today = "2026-12-12";
+  const appRound = round("new", "2026-12-10", fixturePlayers);
+  const summary = S.summarizeRounds([saved("today-1", appRound), saved("today-2", appRound)]);
+  const report = S.standingsReport(S.seasonWindow(null, today), summary, directory, new Set(), baseline);
+  const current = S.standingsForWeek(report, null);
+  const last = S.standingsForWeek(report, "2026-11-30");
+  assert.deepEqual(current.matchDates, ["2026-12-10"]);
+  assert.deepEqual(last.matchDates, ["2026-12-03", "2026-12-06"]);
+  assert.equal(current.rows.filter((row) => row.division === "guests").length, 1);
+  const guests = last.rows.find((row) => row.division === "guests");
+  const guestChanges = E.pointsSettlement(appRound.players, E.COURSE, appRound.settings).entries.filter((entry) => ["c", "d"].includes(entry.playerId))
+    .reduce((sum, entry) => sum + entry.settledNet, 0) * 2;
+  assert.equal(guests.net, -200 + guestChanges);
+  assert.deepEqual(guests.matchNet, [4, -9]);
+  assert.deepEqual(current.rows.find((row) => row.division === "guests").matchNet, [guestChanges]);
+  assert.equal(last.rows.find((row) => row.division === "associates").rounds, 13);
+  assert.deepEqual(current.rows.map(({ net }) => net), last.rows.map(({ net }) => net));
+  assert.equal(S.standingsForWeek({ ...report, through: "2026-12-14" }, null).week, "2026-12-14");
+  const reset = S.standingsReport(S.seasonWindow(null, "2027-01-01"), S.summarizeRounds([]), directory, new Set(), baseline);
+  assert.equal(reset.rows.length, 1);
+  assert.equal(reset.rows[0].name, "Fixture Renamed");
+  assert.equal(reset.rows[0].rounds, 0);
+  assert.equal(reset.rows[0].net, 0);
+});
+
+test("the by-name report lists each saved player even before a match", () => {
+  const directory = [{ id: "id-z", name: "Zed Test" }, { id: "id-a", name: "April Test" }];
+  const report = S.standingsReport(S.seasonWindow(null, "2027-01-01"), S.summarizeRounds([]), directory, new Set());
+  const week = S.standingsForWeek(report, null);
+  assert.deepEqual(View.sortRows(week.rows, "name", false).map((row) => row.name), ["April Test", "Zed Test"]);
+  assert.ok(week.rows.every((row) => row.rounds === 0 && row.net === 0 && row.winRate === null));
+});
+
+test("the bowling trophy is for the unique lowest non-guest net below zero", () => {
+  const roster = [{ division: "guests", net: -500 }, { division: "apprentices", net: -9 }, { division: "associates", net: -4 }];
+  assert.equal(View.lowestSeasonNet(roster), roster[1]);
+  assert.equal(View.lowestSeasonNet([...roster, { division: "associates", net: -9 }]), null);
+  assert.equal(View.lowestSeasonNet([{ division: "guests", net: -500 }, { division: "associates", net: 0 }]), null);
+});
+
+test("named admin can import once; Central year turnover freezes 2026 and keeps 2027 independent", { timeout: 15000 }, async (t) => {
+  const before = round("before-cutoff", "2026-12-06", fixturePlayers);
+  const eligible = round("december", "2026-12-10", fixturePlayers);
+  const late = round("late", "2026-12-31", fixturePlayers);
+  const base = await startFixtureServer(t, undefined, { now: "2027-01-01T06:00:00Z", prepare: buildArchive([
+    saved("december-early", before, "2026-12-07T01:00:00.000Z"),
+    saved("december-match", eligible, "2026-12-10T21:00:00.000Z"),
+    saved("late-save", late, "2027-01-01T06:00:00.000Z")
+  ]) });
+  const headers = await namedAdminHeaders(base);
+  const post = (h = headers, data = opening) => fetch(base + "/api/season-baseline", { method: "POST", headers: h, body: JSON.stringify(data) });
+  assert.equal((await post({ "Content-Type": "application/json" })).status, 403);
+  assert.equal((await post(headers, { ...opening, trackingFrom: "2026-01-01" })).status, 400);
+  assert.equal((await post()).status, 201);
+  assert.equal((await post()).status, 409);
+  const current = await (await fetch(base + "/api/season-standings", { headers })).json();
+  assert.equal(current.year, 2027);
+  assert.deepEqual(current.rows, []);
+  const getArchived = async () => (await fetch(base + "/api/season-standings?year=2026", { headers })).json();
+  const archived = await getArchived();
+  assert.equal(archived.archivedAt, "2027-01-01T06:00:00.000Z");
+  assert.equal(archived.roundsCounted, 1, "exclude rounds before handoff and saved after midnight");
+  assert.deepEqual(archived.matchDates, ["2026-12-10"]);
+  assert.equal((await fetch(base + "/api/rounds/december-match", { method: "DELETE", headers })).status, 200);
+  assert.deepEqual(await getArchived(), archived, "the closed report is not recomputed after archive changes");
+  const backup = await (await fetch(base + "/api/system-backup", { headers })).json();
+  const seasonData = backup.backup?.seasonData ?? backup.seasonData;
+  assert.equal(S.validateSeasonBackup(seasonData).archives[0].year, 2026);
+});
+
+test("the server archives subsequent years and the resulting snapshot survives a database reopen", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "berry-season-archive-"));
+  const file = path.join(dir, "rounds.sqlite");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = new RoundHistory(file);
+  const report = S.standingsReport(S.seasonWindow("2027", "2028-01-01"), S.summarizeRounds([]), [], new Set());
+  assert.equal(db.storeSeasonArchive(2027, "2028-01-01T06:00:00.000Z", report), true);
+  db.close();
+  const reopened = new RoundHistory(file);
+  try {
+    assert.equal(reopened.storeSeasonArchive(2027, "2028-01-02T06:00:00.000Z", { ...report, tips: 999 }), false);
+    assert.deepEqual(reopened.seasonArchive(2027).report, report);
+    const data = S.validateSeasonBackup(reopened.exportSeasonData());
+    reopened.replaceSeasonData(data);
+    assert.deepEqual(reopened.archivedSeasonYears(), [2027]);
+  } finally { reopened.close(); }
 });

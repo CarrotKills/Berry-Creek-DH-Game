@@ -6,7 +6,7 @@
   const X = window.BerryCreekScorecardExport;
   const LiveSync = window.BerryCreekLiveSync;
   const { patchScoreCards, bindScoreInputs } = window.BerryCreekScoreInput;
-  const APP_VERSION = "9.29.0";
+  const APP_VERSION = "9.30.1";
   const STORAGE_KEY = "berry-creek-tics-v2";
   const QUEUE_KEY = "berry-creek-pending-actions-v1";
   const SCORE_OUTBOX_KEY = "berry-creek-score-outbox-v1";

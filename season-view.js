@@ -3,23 +3,23 @@
 
   const divisions = { associates: "DH Associates", apprentices: "DH Apprentices", guests: "Guests" };
   const columns = [
-    { key: "name", label: "Player", group: "Season results" },
-    { key: "rounds", label: "Rounds Played", group: "Season results" },
-    { key: "wins", label: "Won $", group: "Season results" },
-    { key: "winRate", label: "Win %", group: "Season results", format: "percent" },
-    { key: "net", label: "YTD Net $", group: "Season results", format: "money" }
+    { key: "name", label: "Name (nickname)", group: "" },
+    { key: "rounds", label: "Rounds Played", group: "" },
+    { key: "wins", label: "Won $", group: "" },
+    { key: "winRate", label: "Win %", group: "", format: "percent" },
+    { key: "net", label: "YTD Summary", group: "", format: "money" }
   ];
   const ticColumns = [
-    { key: "eagleTics", label: "E", meaning: "Eagle tics", group: "Skill tics", tone: "skill" },
-    { key: "birdies", label: "B", meaning: "Birdies", group: "Skill tics", tone: "skill" },
-    { key: "sandies", label: "SD", meaning: "Sandies", group: "Skill tics", tone: "skill" },
-    { key: "kps", label: "KP", meaning: "Closest to the pin", group: "Skill tics", tone: "skill" },
-    { key: "skins", label: "S", meaning: "Skins", group: "Sandbag tics", tone: "sandbag" },
-    { key: "netTics", label: "Nets", meaning: "Weighted FN / BN / TN tics", group: "Sandbag tics", tone: "sandbag" },
-    { key: "totalTics", label: "Total Tics", group: "Tic breakdown" },
-    { key: "skillShare", label: "Skill %", group: "Tic breakdown", format: "percent", tone: "skill" },
-    { key: "sandbagShare", label: "Sandbag %", group: "Tic breakdown", format: "percent", tone: "sandbag" },
-    { key: "averageTics", label: "Avg Tics / Round", group: "Tic breakdown", format: "average" }
+    { key: "eagleTics", label: "Eagles (E)", meaning: "Two tics per eagle or better", group: "Skill Tics (YTD)", tone: "skill" },
+    { key: "birdies", label: "Birdies (B)", group: "Skill Tics (YTD)", tone: "skill" },
+    { key: "sandies", label: "Sandies (SD)", group: "Skill Tics (YTD)", tone: "skill" },
+    { key: "kps", label: "Closest to Pin", meaning: "KPs won", group: "Skill Tics (YTD)", tone: "skill" },
+    { key: "skins", label: "Skins (S)", group: "Sandbag Tics (YTD)", tone: "sandbag" },
+    { key: "netTics", label: "Nets x2 FN,BN,TN", meaning: "Weighted Front, Back, and Total Net tics", group: "Sandbag Tics (YTD)", tone: "sandbag" },
+    { key: "totalTics", label: "Total Tics (YTD)", group: "" },
+    { key: "skillShare", label: "Skill %", group: "", format: "percent", tone: "skill" },
+    { key: "sandbagShare", label: "Sandbag%", group: "", format: "percent", tone: "sandbag" },
+    { key: "averageTics", label: "Avg Tics/Round", group: "", format: "average" }
   ];
   const money = (value) => `${value < 0 ? "-" : ""}$${Math.abs(value).toLocaleString("en-US")}`;
   const dateLabel = (date, includeYear = false) => new Intl.DateTimeFormat("en-US",
@@ -32,12 +32,13 @@
     return `"${safe.replace(/"/g, '""')}"`;
   }
   function reportColumns(report) {
-    return [...columns, ...report.recentRounds.map(({ date, roundName }, index) => ({
-      key: `recent${index}`, label: dateLabel(date), meaning: `${roundName} · ${dateLabel(date, true)} final balance`,
-      csv: `${date} · ${roundName} Net $`, group: "Recent rounds", format: "money"
+    return [...columns, ...report.matchDates.map((date, index) => ({
+      key: `match${index}`, label: `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`,
+      meaning: `${dateLabel(date, true)} match winnings and losses`,
+      csv: `${date} Net $`, group: "This week’s matches", format: "money"
     })), ...ticColumns];
   }
-  function valueAt(row, key) { return key.startsWith("recent") ? row.recentNet[Number(key.slice(6))] : row[key]; }
+  function valueAt(row, key) { return key.startsWith("match") ? row.matchNet[Number(key.slice(5))] : row[key]; }
   function displayValue(value, format) {
     if (value == null) return "—";
     if (format === "money") return money(value);
@@ -56,6 +57,17 @@
     });
   }
 
+  function lowestSeasonNet(rows) {
+    let candidate = null;
+    let tied = false;
+    for (const row of rows) {
+      if (row.division === "guests" || row.net >= 0 || !Number.isFinite(row.net)) continue;
+      if (!candidate || row.net < candidate.net) { candidate = row; tied = false; }
+      else if (row.net === candidate.net) tied = true;
+    }
+    return tied ? null : candidate;
+  }
+
   function mount({ document, getToken, isVisible, signIn, showRound, download, afterRender, spectator }) {
     const $ = (id) => document.getElementById(id);
     let selected = false;
@@ -65,25 +77,42 @@
     let failure = "";
     let denied = false;
     let year = "";
-    let order = { key: "net", descending: true };
+    let week = "";
+    let importing = false;
+    let importMessage = "";
+    let refreshDay = "";
+    const localDate = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" });
+    let order = { key: "name", descending: false };
     if (spectator) $("seasonStandingsMode").parentElement.hidden = true;
 
     function active() { return selected && isVisible(); }
 
     function yearOptions() {
       const select = $("seasonYear");
-      const range = `${report.firstYear}-${report.lastYear}`;
+      const range = `${report.firstYear}-${report.lastYear}/${report.archivedYears?.join(",") || ""}`;
       if (select.dataset.range !== range) {
         select.replaceChildren();
         for (let item = report.lastYear; item >= report.firstYear; item--) {
           const option = document.createElement("option");
           option.value = String(item);
-          option.textContent = item;
+          option.textContent = report.archivedYears?.includes(item) ? `${item} · Archived` : String(item);
           select.append(option);
         }
         select.dataset.range = range;
       }
       select.value = String(request && year ? year : report.year);
+      const weekSelect = $("seasonWeek");
+      const signature = report.weeks.map(({ start }) => start).join(",");
+      if (weekSelect.dataset.weeks !== signature) {
+        weekSelect.replaceChildren(...report.weeks.map(({ start, end }) => {
+          const option = document.createElement("option");
+          option.value = start;
+          option.textContent = `${dateLabel(start)} – ${dateLabel(end)}`;
+          return option;
+        }));
+        weekSelect.dataset.weeks = signature;
+      }
+      weekSelect.value = request && week ? week : report.week;
     }
 
     function drawTable(report, cols) {
@@ -96,34 +125,33 @@
           else headers.push({ label: col.group, count: 1, tone: col.tone || "" });
         }
         head.innerHTML = `<tr class="season-column-groups">${headers.map(({ label, count, tone }) => `<th class="season-tone-${tone}" scope="colgroup" colspan="${count}">${label}</th>`).join("")}</tr>
-          <tr>${cols.map((col) => `<th class="season-tone-${col.tone || ""}" scope="col"><button type="button" data-season-sort="${col.key}" title="${escapeHtml(col.meaning || col.label)}">${col.label}<span aria-hidden="true"></span></button></th>`).join("")}</tr>`;
+          <tr>${cols.map((col) => `<th class="season-tone-${col.tone || ""}${col.key === "name" ? " season-name-heading" : ""}" scope="col"><button type="button" data-season-sort="${col.key}" title="${escapeHtml(col.meaning || col.label)}">${col.label}<span aria-hidden="true"></span></button></th>`).join("")}</tr>`;
         head.dataset.columns = signature;
       }
-      if (!cols.some((col) => col.key === order.key)) order = { key: "net", descending: true };
+      if (!cols.some((col) => col.key === order.key)) order = { key: "name", descending: false };
       head.querySelectorAll("[data-season-sort]").forEach((button) => {
         const cell = button.parentElement;
         if (button.dataset.seasonSort === order.key) cell.setAttribute("aria-sort", order.descending ? "descending" : "ascending");
         else cell.removeAttribute("aria-sort");
         button.lastElementChild.textContent = button.dataset.seasonSort === order.key ? order.descending ? "↓" : "↑" : "";
       });
-      const filter = $("seasonDivision").value;
       const entries = Object.keys(divisions)
-        .filter((division) => filter === "all" || filter === division)
         .map((division) => ({ division, rows: sortRows(report.rows.filter((row) => row.division === division), order.key, order.descending) }))
         .filter(({ rows }) => rows.length);
       const table = $("seasonTable");
+      const seasonLoser = lowestSeasonNet(report.rows);
       [...table.tBodies].forEach((body) => body.remove());
       for (const { division, rows } of entries) {
-        table.insertAdjacentHTML("beforeend", `<tbody><tr class="season-division-row"><th scope="rowgroup" colspan="${cols.length}">${divisions[division]}</th></tr>
+        table.insertAdjacentHTML("beforeend", `<tbody>${division === "guests" ? "" : `<tr class="season-division-row"><th scope="rowgroup" colspan="${cols.length}">${divisions[division]}</th></tr>`}
           ${rows.map((row) => `<tr>${cols.map((col) => {
             const value = valueAt(row, col.key);
             const style = col.format === "money" && value ? value > 0 ? " points-positive" : " points-negative" : "";
-            return col.key === "name" ? `<th scope="row" class="season-player">${escapeHtml(value)}</th>` :
+            return col.key === "name" ? `<th scope="row" class="season-player">${escapeHtml(value)}${row === seasonLoser ?
+              '<img class="season-bowling-trophy" src="season-bowling-trophy.webp" width="22" height="22" alt="Lowest year-to-date net balance" title="Lowest year-to-date net balance">' : ""}</th>` :
               `<td class="season-tone-${col.tone || ""}${style}">${displayValue(value, col.format)}</td>`;
           }).join("")}</tr>`).join("")}</tbody>`);
       }
       $("seasonTableArea").hidden = !entries.length;
-      $("seasonNoDivisionRows").hidden = entries.length > 0 || !report.rows.length;
     }
 
     function draw() {
@@ -132,27 +160,29 @@
       $("seasonRetryBtn").hidden = !signedIn || !failure || Boolean(report);
       $("seasonFilters").hidden = !signedIn || !report;
       $("seasonResults").hidden = !signedIn || !report;
+      $("seasonArchiveBadge").hidden = !signedIn || !report?.archivedAt;
+      $("seasonBaselineImport").hidden = !signedIn || !report?.canImportBaseline;
+      $("seasonBaselineFile").disabled = importing;
       $("refreshSeasonBtn").disabled = Boolean(request);
       $("seasonTitle").textContent = report ? `${report.year} Season standings` : "Season standings";
       $("seasonStatus").textContent = !signedIn ? "Sign in with your DH Game player or admin account to see year-to-date results." :
-        failure ? failure : request ? "Loading season standings…" : !report ? "Standings are based on completed rounds saved to the archive." :
-        report.through < report.start ? `The first season starts ${dateLabel(report.start, true)}. Completed rounds will appear here after they’re saved.` :
+        importMessage || (failure ? failure : request ? "Loading season standings…" : !report ? "Standings are based on completed rounds saved to the archive." :
+        report.archivedAt ? `Final standings through ${dateLabel(report.through, true)}.` :
+        report.baseline ? `Opening spreadsheet totals plus completed matches from ${dateLabel(report.baseline.trackingFrom, true)}.` :
+        report.year === 2026 ? "The 2026 opening spreadsheet has not been imported yet." :
         !report.roundsCounted ? "No completed rounds have been saved for this season yet." :
-        `Through ${dateLabel(report.through, true)} · Completed saved rounds only`;
+        `Through ${dateLabel(report.through, true)} · Completed saved rounds only`);
       if (!signedIn || !report) {
         [...$("seasonTable").tBodies].forEach((body) => body.remove());
         $("seasonHead").replaceChildren();
         delete $("seasonHead").dataset.columns;
-        $("seasonRoundCount").textContent = "0";
-        $("seasonPlayerCount").textContent = "0";
         $("seasonTips").textContent = "$0";
         return afterRender();
       }
       yearOptions();
-      $("seasonRoundCount").textContent = report.roundsCounted;
-      $("seasonPlayerCount").textContent = report.rows.filter((row) => row.division !== "guests").length;
       $("seasonTips").textContent = money(report.tips);
-      $("seasonCsvBtn").disabled = !report.roundsCounted;
+      $("seasonWeekStatus").textContent = `${dateLabel(report.week)} – ${dateLabel(report.weekEnd)}${report.matchDates.length ? " · Match winnings and losses" : " · No saved match results for this week"}`;
+      $("seasonCsvBtn").disabled = !report.rows.length && !report.tips;
       drawTable(report, reportColumns(report));
       afterRender();
     }
@@ -164,12 +194,15 @@
       if (!token || request || (!stale && report)) { draw(); return; }
       const controller = new AbortController();
       request = controller;
+      refreshDay = localDate.format(new Date());
       failure = "";
       denied = false;
       // Drawing the loading state must not remove the current season selector.
       draw();
-      const query = year ? `?year=${encodeURIComponent(year)}` : "";
-      fetch(`/api/season-standings${query}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal })
+      const query = new URLSearchParams();
+      if (year) query.set("year", year);
+      if (week) query.set("week", week);
+      fetch(`/api/season-standings?${query}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal })
         .then(async (response) => {
           if (request !== controller || getToken() !== token) return;
           if (response.status === 401) {
@@ -180,6 +213,7 @@
           if (!response.ok) throw new Error("Could not load season standings. Check your connection and try again.");
           const next = await response.json();
           if (request !== controller || getToken() !== token) return;
+          if (report?.week !== next.week && order.key.startsWith("match")) order = { key: "name", descending: false };
           report = next;
           stale = false;
         }).catch((error) => {
@@ -210,6 +244,8 @@
       failure = "";
       denied = false;
       year = "";
+      week = "";
+      importMessage = "";
       draw();
     }
 
@@ -218,8 +254,33 @@
     $("seasonSignInBtn").addEventListener("click", signIn);
     $("refreshSeasonBtn").addEventListener("click", () => refresh(true));
     $("seasonRetryBtn").addEventListener("click", () => refresh(true));
-    $("seasonYear").addEventListener("change", (event) => { year = event.target.value; refresh(true); });
-    $("seasonDivision").addEventListener("change", draw);
+    $("seasonYear").addEventListener("change", (event) => { year = event.target.value; week = ""; importMessage = ""; refresh(true); });
+    $("seasonWeek").addEventListener("change", (event) => { week = event.target.value === report?.defaultWeek ? "" : event.target.value; refresh(true); });
+    $("seasonBaselineFile").addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      const token = getToken();
+      if (!file || !report?.canImportBaseline || !token || importing) return;
+      if (file.size > 160000) { importMessage = "Choose the 2026 opening standings JSON file (under 160 KB)."; draw(); return; }
+      if (!root.confirm("Import these 2026 opening standings? This adds the spreadsheet's totals once; it does not change any saved rounds.")) return;
+      importing = true;
+      importMessage = "Importing opening standings…";
+      draw();
+      try {
+        const response = await fetch("/api/season-baseline", { method: "POST", headers: {
+          Authorization: `Bearer ${token}`, "Content-Type": "application/json"
+        }, body: await file.text() });
+        if (getToken() !== token) return;
+        if (!response.ok) throw new Error((await response.json()).error || "Could not import the opening standings.");
+        importMessage = "";
+        refresh(true);
+      } catch (error) {
+        if (getToken() === token) importMessage = error.message || "Could not import the opening standings.";
+      } finally {
+        importing = false;
+        draw();
+      }
+    });
     $("seasonHead").addEventListener("click", (event) => {
       const key = event.target.closest("[data-season-sort]")?.dataset.seasonSort;
       if (!key || !report) return;
@@ -227,17 +288,20 @@
       draw();
     });
     $("seasonCsvBtn").addEventListener("click", () => {
-      if (!report?.roundsCounted) return;
+      if (!report || (!report.rows.length && !report.tips)) return;
       const cols = reportColumns(report);
-      const lines = [["Division", ...cols.map((col) => col.csv || col.meaning || col.label)], ...Object.keys(divisions).flatMap((division) =>
+      const lines = [["Section", ...cols.map((col) => col.csv || col.label)], ...Object.keys(divisions).flatMap((division) =>
         sortRows(report.rows.filter((row) => row.division === division), order.key, order.descending).map((row) => [divisions[division],
           ...cols.map((col) => col.format === "percent" ? displayValue(valueAt(row, col.key), col.format) : valueAt(row, col.key))])),
       ["BCCC Tips", "", "", "", "", report.tips]];
       download(lines.map((line) => line.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8", `berry-creek-season-${report.year}.csv`);
     });
+    root.setInterval(() => {
+      if (active() && getToken() && refreshDay !== localDate.format(new Date())) refresh(true);
+    }, 60_000);
     return { active, selected: () => selected, refresh, reset };
   }
 
-  if (typeof module === "object" && module.exports) module.exports = { sortRows, reportColumns, csvCell };
+  if (typeof module === "object" && module.exports) module.exports = { sortRows, reportColumns, csvCell, lowestSeasonNet };
   else root.BerryCreekSeasonView = { mount };
 })(globalThis);

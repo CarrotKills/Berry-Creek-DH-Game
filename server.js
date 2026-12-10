@@ -22,7 +22,7 @@ function launchArg(flag) {
 const PORT = Number(launchArg("--port") ?? process.env.PORT ?? 8080);
 const HOST = launchArg("--host") || process.env.HOST || "0.0.0.0";
 const ADMIN_PIN = String(process.env.ADMIN_PIN || "2468");
-const APP_VERSION = "9.29.0";
+const APP_VERSION = "9.30.1";
 const ROOT = __dirname;
 const DEFAULT_DATA_DIR = process.env.PLAYERS_DB_FILE ? path.dirname(path.resolve(process.env.PLAYERS_DB_FILE)) : path.join(ROOT, "data");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -32,7 +32,7 @@ const ROUND_HISTORY_DB_FILE = path.resolve(process.env.ROUND_HISTORY_DB_FILE || 
 const ADMIN_DB_FILE = path.resolve(process.env.ADMIN_DB_FILE || path.join(DATA_DIR, "admins.sqlite"));
 const BACKUP_DIR = path.resolve(process.env.BACKUP_DIR || path.join(DATA_DIR, "backups"));
 const BACKUP_FORMAT = "berry-creek-complete-backup";
-const BACKUP_FORMAT_VERSION = 2;
+const BACKUP_FORMAT_VERSION = 3;
 const SNAPSHOT_LIMIT = 25;
 const DESTRUCTIVE_ACTIONS = new Set(["CLEAR_ROUND", "START_FROM_SAVED", "RESET_SCORES"]);
 const SHARE_SECRET = String(process.env.SHARE_SECRET || ADMIN_PIN);
@@ -51,6 +51,7 @@ const roundHistoryDatabase = new RoundHistoryDatabase(ROUND_HISTORY_DB_FILE);
 const weekendSignups = new WeekendSignups(playerDatabase.db);
 const seasonCache = new Map();
 let seasonArchiveVersion = roundHistoryDatabase.changeVersion;
+let seasonCheckDate = "";
 
 function readState() {
   try { return Round.normalizeState(JSON.parse(fs.readFileSync(DATA_FILE, "utf8"))); }
@@ -109,6 +110,8 @@ function broadcastSeasonChange() {
 }
 
 function loadSeasonStandings(window) {
+  const archived = roundHistoryDatabase.seasonArchive(window.year);
+  if (archived) return { ...archived.report, lastYear: window.lastYear, archivedAt: archived.archivedAt };
   if (seasonArchiveVersion !== roundHistoryDatabase.changeVersion) {
     seasonArchiveVersion = roundHistoryDatabase.changeVersion;
     seasonCache.clear();
@@ -121,7 +124,33 @@ function loadSeasonStandings(window) {
     seasonCache.set(window.year, entry);
   }
   const players = playerDatabase.list();
-  return Season.standingsReport(window, entry.summary, players, weekendSignups.priorityIds(players));
+  const baseline = window.year === Season.FIRST_YEAR ? roundHistoryDatabase.seasonBaseline(window.year) : null;
+  return Season.standingsReport(window, entry.summary, players, weekendSignups.priorityIds(players), baseline);
+}
+
+function closePastSeasons(today = centralDate()) {
+  if (seasonCheckDate === today) return;
+  const currentYear = Number(today.slice(0, 4));
+  const existing = new Set(roundHistoryDatabase.archivedSeasonYears());
+  let changed = false;
+  for (let year = Season.FIRST_YEAR; year < currentYear; year++) {
+    if (existing.has(year)) continue;
+    const baseline = year === Season.FIRST_YEAR ? roundHistoryDatabase.seasonBaseline(year) : null;
+    // Do not freeze a partial 2026 if the opening report has yet to be imported.
+    if (year === Season.FIRST_YEAR && !baseline) continue;
+    const window = Season.seasonWindow(String(year), today);
+    const summary = Season.summarizeRounds(roundHistoryDatabase.seasonRounds(window.start, window.through, Season.seasonClosesAt(year)));
+    const players = playerDatabase.list();
+    const report = Season.standingsReport(window, summary, players, weekendSignups.priorityIds(players), baseline);
+    changed = roundHistoryDatabase.storeSeasonArchive(year, new Date().toISOString(), report) || changed;
+  }
+  seasonCheckDate = today;
+  if (changed) broadcastSeasonChange();
+}
+
+function tryClosePastSeasons() {
+  try { closePastSeasons(); }
+  catch (error) { console.error("Could not archive a finished season:", error.message); }
 }
 
 function presencePayload() {
@@ -157,6 +186,7 @@ function readBody(req, maxBytes = 1024 * 1024) {
 }
 
 function buildCompleteBackup(reason = "manual") {
+  closePastSeasons();
   return {
     format: BACKUP_FORMAT,
     formatVersion: BACKUP_FORMAT_VERSION,
@@ -167,12 +197,13 @@ function buildCompleteBackup(reason = "manual") {
     savedPlayers: playerDatabase.list(),
     playerAccounts: playerDatabase.exportAccounts(),
     savedRounds: roundHistoryDatabase.exportAll(),
-    weekendSignups: weekendSignups.exportAll()
+    weekendSignups: weekendSignups.exportAll(),
+    seasonData: roundHistoryDatabase.exportSeasonData()
   };
 }
 
 function normalizeCompleteBackup(value) {
-  if (value?.format !== BACKUP_FORMAT || ![1, BACKUP_FORMAT_VERSION].includes(Number(value?.formatVersion))) throw new Error("That file is not a Berry Creek complete backup");
+  if (value?.format !== BACKUP_FORMAT || ![1, 2, BACKUP_FORMAT_VERSION].includes(Number(value?.formatVersion))) throw new Error("That file is not a Berry Creek complete backup");
   if (!value.activeRound || !Array.isArray(value.activeRound.players)) throw new Error("The active round in the backup is invalid");
   if (!Array.isArray(value.savedPlayers) || value.savedPlayers.length > 5000) throw new Error("The saved-player data in the backup is invalid");
   if (!Array.isArray(value.savedRounds) || value.savedRounds.length > 1000) throw new Error("The saved-round data in the backup is invalid");
@@ -187,6 +218,7 @@ function normalizeCompleteBackup(value) {
     savedPlayers: value.savedPlayers,
     playerAccounts: Array.isArray(value.playerAccounts) ? value.playerAccounts : null,
     weekendSignups: value.weekendSignups === undefined ? null : WeekendSignups.validateBackup(value.weekendSignups),
+    seasonData: value.seasonData === undefined ? null : Season.validateSeasonBackup(value.seasonData),
     savedRounds
   };
 }
@@ -239,6 +271,7 @@ function restoreCompleteBackup(value) {
     if (incoming.playerAccounts) playerDatabase.replaceAccounts(incoming.playerAccounts);
     linkedAdmins.forEach((admin) => playerDatabase.retirePlayerAccess(admin.playerId));
     roundHistoryDatabase.replaceAll(incoming.savedRounds);
+    if (incoming.seasonData) roundHistoryDatabase.replaceSeasonData(incoming.seasonData);
     if (incoming.weekendSignups) weekendSignups.replaceAll(incoming.weekendSignups);
     state = { ...incoming.activeRound, scoreEpoch: crypto.randomUUID(), revision: Math.max(state.revision || 0, incoming.activeRound.revision || 0) + 1 };
     persist();
@@ -247,11 +280,14 @@ function restoreCompleteBackup(value) {
     playerDatabase.replaceAccounts(previous.playerAccounts || []);
     linkedAdmins.forEach((admin) => playerDatabase.retirePlayerAccess(admin.playerId));
     roundHistoryDatabase.replaceAll(previous.savedRounds);
+    roundHistoryDatabase.replaceSeasonData(previous.seasonData);
     weekendSignups.replaceAll(previous.weekendSignups);
     state = Round.normalizeState(previous.activeRound);
     persist();
     throw error;
   }
+  seasonCheckDate = "";
+  tryClosePastSeasons();
   return { snapshot, activeRound: state, savedPlayerCount: incoming.savedPlayers.length, savedRoundCount: incoming.savedRounds.length };
 }
 
@@ -712,6 +748,7 @@ const mime = {
   ".json": "application/json; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".webp": "image/webp",
   ".jpeg": "image/jpeg",
   ".jpg": "image/jpeg",
   ".png": "image/png",
@@ -723,7 +760,7 @@ const publicAssets = new Set([
   "score-engine.js", "round-state.js", "leaderboard-sort.js", "scorecard-export.js", "live-round-sync.js", "score-input.js", "eagle-call.wav",
   "app-icon-master.png", "app-icon-32.png", "app-icon-180.png", "app-icon-192.png", "app-icon-512.png",
   "berry-creek-leader-flower.png", "berry-creek-logo.jpeg",
-  "holiday-accents.js", "christmas-hat.svg", "christmas-holly.svg", "christmas-baubles.svg", "season-view.js"
+  "holiday-accents.js", "christmas-hat.svg", "christmas-holly.svg", "christmas-baubles.svg", "season-view.js", "season-archive-icon.webp", "season-bowling-trophy.webp"
 ]);
 
 const server = http.createServer(async (req, res) => {
@@ -749,13 +786,36 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/api/season-standings") {
     const account = requestSession(req);
     if (!account || account.bootstrap || account.accountType === "guest") return sendJson(res, 401, { error: "Sign in with a player or admin account to view season standings." });
-    const window = Season.seasonWindow(url.searchParams.get("year"), centralDate());
-    if (!window) return sendJson(res, 400, { error: "Choose a season from 2027 onward." });
+    const today = centralDate();
+    const window = Season.seasonWindow(url.searchParams.get("year"), today);
+    if (!window) return sendJson(res, 400, { error: "Choose a season from 2026 onward." });
     try {
-      return sendJson(res, 200, loadSeasonStandings(window));
+      closePastSeasons(today);
+      return sendJson(res, 200, { ...Season.standingsForWeek(loadSeasonStandings(window), url.searchParams.get("week")),
+        archivedYears: roundHistoryDatabase.archivedSeasonYears(),
+        canImportBaseline: account.role === "admin" && window.year === Season.FIRST_YEAR &&
+          !roundHistoryDatabase.seasonBaseline(Season.FIRST_YEAR) && !roundHistoryDatabase.seasonArchive(Season.FIRST_YEAR) });
     } catch (error) {
       console.error("Could not calculate season standings:", error.message);
       return sendJson(res, 500, { error: "Could not load the season standings. Try again." });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/season-baseline") {
+    const account = requestSession(req);
+    if (account?.role !== "admin" || account.bootstrap) return sendJson(res, 403, { error: "A named admin must import the opening standings." });
+    try {
+      const baseline = Season.linkBaseline(Season.validateBaseline(await readBody(req, 160_000)), playerDatabase.list());
+      if (roundHistoryDatabase.seasonArchive(baseline.year) || !roundHistoryDatabase.storeSeasonBaseline(baseline)) {
+        return sendJson(res, 409, { error: "The 2026 opening standings have already been recorded." });
+      }
+      seasonCheckDate = "";
+      closePastSeasons();
+      recordSystemAudit(account.name, "SEASON_BASELINE", "Imported the 2026 opening standings");
+      broadcastSeasonChange();
+      return sendJson(res, 201, { year: baseline.year });
+    } catch (error) {
+      return sendJson(res, 400, { error: error.message || "Could not import the opening standings." });
     }
   }
 
@@ -1385,6 +1445,8 @@ server.listen(PORT, HOST, () => {
   console.log(`Berry Creek DH Game v${APP_VERSION} running at http://localhost:${server.address().port}`);
   if (adminDatabase.count() === 0) console.log("No named admins exist yet. Use the ADMIN_PIN setup PIN to create the first named admin.");
   startAutomaticIndexUpdates();
+  tryClosePastSeasons();
+  setInterval(tryClosePastSeasons, 60_000).unref();
 });
 
 let shuttingDown = false;

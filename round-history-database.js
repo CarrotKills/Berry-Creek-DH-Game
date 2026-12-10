@@ -55,6 +55,8 @@ class RoundHistoryDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_saved_rounds_saved_at
       ON saved_rounds(saved_at DESC);
+      CREATE TABLE IF NOT EXISTS season_baselines (year INTEGER PRIMARY KEY, data_json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS season_archives (year INTEGER PRIMARY KEY, archived_at TEXT NOT NULL, report_json TEXT NOT NULL);
       PRAGMA optimize;
     `);
     this.listStatement = this.db.prepare("SELECT id, round_name, round_date, player_count, completed, locked, saved_at, state_json FROM saved_rounds ORDER BY saved_at DESC");
@@ -68,20 +70,62 @@ class RoundHistoryDatabase {
             PARTITION BY COALESCE(NULLIF(json_extract(state_json, '$.roundId'), ''), id)
             ORDER BY saved_at DESC, rowid DESC
           ) AS copy_rank
-        FROM saved_rounds WHERE completed = 1 AND json_valid(state_json)
+        FROM saved_rounds WHERE completed = 1 AND json_valid(state_json) AND (? IS NULL OR saved_at < ?)
       )
       SELECT id, round_date, json_remove(state_json, '$.auditLog', '$.undoStack', '$.holeComments', '$.groupActivity') AS season_state
       FROM ranked WHERE copy_rank = 1 AND round_date BETWEEN ? AND ?
       ORDER BY round_date DESC, saved_at DESC, id DESC
     `);
+    this.baselineStatement = this.db.prepare("SELECT data_json FROM season_baselines WHERE year = ?");
+    this.insertBaselineStatement = this.db.prepare("INSERT OR IGNORE INTO season_baselines (year, data_json) VALUES (?, ?)");
+    this.archiveStatement = this.db.prepare("SELECT year, archived_at, report_json FROM season_archives WHERE year = ?");
+    this.archiveYearsStatement = this.db.prepare("SELECT year FROM season_archives ORDER BY year");
+    this.insertArchiveStatement = this.db.prepare("INSERT OR IGNORE INTO season_archives (year, archived_at, report_json) VALUES (?, ?, ?)");
   }
 
   list() { return this.listStatement.all().map(metadataFromRow); }
 
-  *seasonRounds(start, through) {
+  *seasonRounds(start, through, savedBefore = null) {
     if (start > through) return;
-    for (const row of this.seasonStatement.iterate(start, through)) {
+    for (const row of this.seasonStatement.iterate(savedBefore, savedBefore, start, through)) {
       yield { id: row.id, date: row.round_date, state: JSON.parse(row.season_state) };
+    }
+  }
+
+  seasonBaseline(year) {
+    const row = this.baselineStatement.get(year);
+    return row ? JSON.parse(row.data_json) : null;
+  }
+
+  storeSeasonBaseline(baseline) {
+    return this.insertBaselineStatement.run(baseline.year, JSON.stringify(baseline)).changes > 0;
+  }
+
+  archivedSeasonYears() { return this.archiveYearsStatement.all().map((row) => row.year); }
+
+  seasonArchive(year) {
+    const row = this.archiveStatement.get(year);
+    return row ? { year: row.year, archivedAt: row.archived_at, report: JSON.parse(row.report_json) } : null;
+  }
+
+  storeSeasonArchive(year, archivedAt, report) {
+    return this.insertArchiveStatement.run(year, archivedAt, JSON.stringify(report)).changes > 0;
+  }
+
+  exportSeasonData() {
+    return { baseline: this.seasonBaseline(2026), archives: this.archivedSeasonYears().map((year) => this.seasonArchive(year)) };
+  }
+
+  replaceSeasonData(data) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec("DELETE FROM season_baselines; DELETE FROM season_archives;");
+      if (data.baseline) this.storeSeasonBaseline(data.baseline);
+      data.archives.forEach(({ year, archivedAt, report }) => this.storeSeasonArchive(year, archivedAt, report));
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
     }
   }
 

@@ -6,8 +6,12 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 
-async function startFixtureServer(t, state, { now } = {}) {
+async function startFixtureServer(t, state, { now, prepare } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "berry-creek-test-"));
+  if (prepare) {
+    try { await prepare(dir); }
+    catch (error) { fs.rmSync(dir, { recursive: true, force: true }); throw error; }
+  }
   if (state) fs.writeFileSync(path.join(dir, "round.json"), JSON.stringify(state));
   // Don't inherit real database paths, scheduled jobs, or auth settings.
   const epoch = Date.parse(now);

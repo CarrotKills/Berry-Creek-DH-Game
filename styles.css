@@ -80,11 +80,17 @@ main { width: min(1180px, calc(100% - 2rem)); margin: 1.25rem auto 3rem; }
 .season-panel { margin-top: 1rem; }
 .season-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem 1.1rem; }
 .season-heading h3 { margin: 0; font-family: Georgia, serif; font-size: clamp(1.3rem, 3vw, 1.65rem); font-weight: 600; }
+.season-title-wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem; }
+.season-archive-badge { display: inline-flex; gap: 0.2rem; align-items: center; padding: 0.16rem 0.48rem; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); background: var(--paper); font-size: 0.8rem; font-weight: 700; }
+.season-archive-badge[hidden] { display: none; }
+.season-archive-badge img { display: block; }
+.season-import { padding: 0.7rem 0.8rem; border-left: 3px solid var(--forest); background: var(--gold-soft); margin: 0.75rem 0; }
+.season-import p { margin: 0 0 0.5rem; font-size: 0.91rem; }
 .season-filters { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: end; }
 .season-filters label { min-width: 5.25rem; font-size: 0.875rem; color: var(--muted); }
 .season-filters select { padding: 0.4rem 0.55rem; }
 .season-status { margin: 0.65rem 0; color: var(--muted); font-size: 0.9rem; }
-.season-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.55rem; margin: 0.8rem 0; }
+.season-summary { display: flex; gap: 0.55rem; margin: 0.8rem 0; }
 .season-summary div { padding: 0.7rem 0.8rem; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .season-summary dt { color: var(--muted); font-weight: 650; font-size: 0.875rem; }
 .season-summary dd { margin: 0.12rem 0 0; color: var(--ink); font-size: 1.3rem; font-weight: 800; }
@@ -95,8 +101,9 @@ main { width: min(1180px, calc(100% - 2rem)); margin: 1.25rem auto 3rem; }
 .season-table .season-column-groups th { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.035em; }
 .season-table thead th { padding: 0 0.32rem; background: var(--paper); }
 .season-table thead tr.season-column-groups th { padding: 0.4rem 0.5rem; }
-.season-table thead tr:nth-child(2) th:first-child, .season-table .season-player { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--paper); box-shadow: 1px 0 var(--line); }
+.season-table thead .season-name-heading, .season-table .season-player { position: sticky; left: 0; z-index: 1; text-align: left; background: var(--paper); box-shadow: 1px 0 var(--line); }
 .season-table .season-player { min-width: 9rem; max-width: 13rem; overflow: hidden; text-overflow: ellipsis; }
+.season-bowling-trophy { vertical-align: middle; object-fit: contain; margin-inline-start: 0.3rem; }
 .season-table thead button { display: inline-flex; align-items: center; gap: 0.2rem; min-height: 44px; padding: 0.25rem 0.2rem; color: var(--ink); border: 0; background: transparent; font-size: inherit; font-weight: 750; }
 .season-table thead [aria-sort] button { text-decoration: underline; text-underline-offset: 0.25em; }
 .season-table .season-division-row th { text-align: left; background: var(--forest-2); color: #fff; }
@@ -111,7 +118,6 @@ body[data-display="dark"] .season-table .points-negative { color: #ff9dab; backg
 @media (max-width: 600px) {
   .season-summary { gap: 0.35rem; }
   .season-summary div { padding: 0.6rem 0.45rem; }
-  .season-summary dt { min-height: 2.2em; }
   .season-table .season-player { min-width: 7.25rem; max-width: 9rem; }
 }
 .leaderboard-round-status { margin: 0.7rem 0 0; padding: 0.7rem 0.85rem; border-left: 4px solid var(--forest); border-radius: 0 8px 8px 0; color: var(--ink); background: var(--gold-soft); font-weight: 700; }
