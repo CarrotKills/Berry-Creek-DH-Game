@@ -1,5 +1,7 @@
 # Berry Creek DH Game
 
+Version 9.28.0 reduces live scoring traffic on weak connections. New clients receive just the edited score or Sandy and its revision. On a fresh connection, after a gap, or when round structure changes, they receive a compact snapshot. Settings → Change history loads the full log on demand for admins; server backups and archives retain their history. Older installed versions remain compatible until refreshed. No scoring or handicap rules changed.
+
 Version 9.27.1 stabilizes score entry on phones. Scores are recorded on the device before sending, remain visible while waiting for the server, and retry after connection problems. When the server rejects a score, the entry is kept for explicit review. Live updates no longer replace active score dropdowns, and an app update will not trigger a background reload during entry.
 
 Version 9.27.0 adds recurring Saturday and Sunday signups for 20 players each. The app uses the existing player login and durable player database. Priority players can bump the latest confirmed non-priority signup until an admin closes the roster. Admins use the finalized list to choose their own groups.
@@ -79,6 +81,20 @@ npm start
 Open `http://localhost:8080`. Other scorekeepers on the same Wi-Fi network can open `http://YOUR-COMPUTER-IP:8080`.
 
 For a hosted event, deploy this folder to any service that runs a persistent Node.js process and provides persistent disk storage. Set `PORT` if the host requires it. On Render, attach a persistent disk at `/var/data`, then set `PLAYERS_DB_FILE` to `/var/data/players.sqlite`. The app automatically stores the active round and historical-round database beside that file so all data survives redeploys and restarts. Set `AUTH_SECRET` to a long, random, stable value so signed login sessions remain valid and private across restarts.
+
+## Tests
+
+Run `npm test` for scoring, persistence, and existing checks, and `npm run test:live` for two live streams, duplicate acknowledgements, conflict handling, server-side undo, and history. The live suite starts a local server with disposable data.
+
+For the browser regression test, install the development-only browser driver and Chromium:
+
+```bash
+npm install --no-save --package-lock=false playwright
+npx playwright install chromium
+npm run test:browser
+```
+
+The browser test uses a disposable round and synthetic account. It signs in on a mobile viewport, delays one save while entering another, checks that a separate spectator's leaderboard updates without reloading, and verifies that Lock & Save survives a page reload with archived history intact. It never connects to the hosted game.
 
 ## User accounts and access
 

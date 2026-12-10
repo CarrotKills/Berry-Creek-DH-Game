@@ -567,6 +567,8 @@ dialog form > p { color: var(--muted); line-height: 1.48; }
 .saved-round-history-heading span { color: var(--muted); font-size: 0.78rem; font-weight: 750; }
 .saved-round-audit-list { max-height: 320px; padding: 0 0.2rem; border: 1px solid var(--line); border-radius: 10px; }
 .audit-list { display: grid; gap: 0.45rem; max-height: 440px; overflow-y: auto; }
+#roundAuditPanel > summary { cursor: pointer; font-weight: 700; }
+#roundAuditPanel[open] > summary { margin-bottom: 0.65rem; }
 .audit-entry { display: flex; justify-content: space-between; align-items: start; gap: 1rem; padding: 0.7rem; border-bottom: 1px solid var(--line); }
 .audit-entry strong, .audit-entry span { display: block; }
 .audit-entry strong { font-size: 0.88rem; }

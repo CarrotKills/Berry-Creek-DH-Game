@@ -15,12 +15,13 @@ const requests = [];
 let id = 0;
 function mount(base = baseline) {
   const client = vm.createContext({
-    R, roundBase: base, state: base, latestRoundSnapshot: base, SCORE_OUTBOX_KEY: "scores",
+    R, LiveSync: require("./live-round-sync.js"), roundBase: base, state: base, latestRoundSnapshot: base, SCORE_OUTBOX_KEY: "scores",
     submittingScores: false, submittingScoreId: "", scoreRetryTimer: undefined, scoreStorageAvailable: true,
     connectionMode: "live", spectatorMode: false, selectedGroup: "A", groupWasChosen: true,
     publicLeaderboard: null, scoreOwner: () => "player:scorekeeper", makeId: () => String(++id),
     readLocalItem: (key) => disk.get(key), writeLocalItem: (key, value) => { disk.set(key, value); return true; },
     setTimeout: () => 1, clearTimeout() {}, AbortController, showToast() {}, setScoreSyncStatus() {},
+    document: { body: { dataset: { activeView: "score" } } },
     render() {}, renderGroupScoring() {}, saveLocal() {}, applyUserGroupDefault() {},
     refreshState: async () => { throw new Error("Unexpected full refresh"); },
     postAction: (action, _, options) => new Promise((resolve, reject) => requests.push({ action, options, resolve, reject }))
@@ -28,6 +29,7 @@ function mount(base = baseline) {
   vm.runInContext(section("  function loadScoreOutbox(", "  function scoreOwner(") +
     section("  function rebuildVisibleScores(", "  function loadPreferences(") +
     section("  function acceptServerState(", "  async function refreshState(") +
+    section("  function acceptScorePatch(", "  function scheduleLiveScoreRender(") +
     section("  function scoreDraftFor(", "  async function reviewScore(") +
     "\nscoreOutbox = loadScoreOutbox(); rebuildVisibleScores();", client);
   return client;
@@ -46,7 +48,9 @@ const tick = () => new Promise(setImmediate);
   assert.deepEqual(scores(client), [4, 5, ""], "An older broadcast must not clear either pending score");
   client.selectedGroup = "B";
   const firstSaved = R.applyAction(baseline, requests[0].action);
-  requests[0].resolve({ state: firstSaved });
+  const firstPatch = require("./live-round-sync.js").scorePatch(baseline, firstSaved, requests[0].action);
+  assert.equal(client.acceptScorePatch(firstPatch), true, "The SSE update may arrive before the POST ack");
+  requests[0].resolve({ patch: firstPatch });
   await tick();
   assert.deepEqual(scores(client), [4, 5, ""], "The first acknowledgement must not clear the next score");
   assert.equal(client.acceptServerState(baseline), false, "Reject a response older than the acknowledged server revision");

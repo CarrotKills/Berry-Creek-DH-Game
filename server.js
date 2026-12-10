@@ -6,6 +6,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { URL } = require("node:url");
 const Round = require("./round-state.js");
+const LiveSync = require("./live-round-sync.js");
 const AdminDatabase = require("./admin-database.js");
 const PlayerDatabase = require("./player-database.js");
 const RoundHistoryDatabase = require("./round-history-database.js");
@@ -13,10 +14,14 @@ const IndexSheet = require("./index-sheet.js");
 const IndexUpdateSchedule = require("./index-update-schedule.js");
 const { WeekendSignups, upcomingGames, offsetDate } = require("./weekend-signups.js");
 
-const PORT = Number(process.env.PORT || 8080);
-const HOST = process.env.HOST || "0.0.0.0";
+function launchArg(flag) {
+  const index = process.argv.indexOf(flag, 2);
+  return index >= 0 ? process.argv[index + 1] : undefined;
+}
+const PORT = Number(launchArg("--port") ?? process.env.PORT ?? 8080);
+const HOST = launchArg("--host") || process.env.HOST || "0.0.0.0";
 const ADMIN_PIN = String(process.env.ADMIN_PIN || "2468");
-const APP_VERSION = "9.27.1";
+const APP_VERSION = "9.28.0";
 const ROOT = __dirname;
 const DEFAULT_DATA_DIR = process.env.PLAYERS_DB_FILE ? path.dirname(path.resolve(process.env.PLAYERS_DB_FILE)) : path.join(ROOT, "data");
 const DATA_DIR = path.resolve(process.env.DATA_DIR || DEFAULT_DATA_DIR);
@@ -84,9 +89,15 @@ function sendJson(res, status, body, extraHeaders = {}) {
   res.end(JSON.stringify(body));
 }
 
-function broadcast() {
-  const data = `event: state\ndata: ${JSON.stringify(state)}\n\n`;
-  clients.forEach((_, res) => res.write(data));
+function eventMessage(event, value) { return `event: ${event}\ndata: ${JSON.stringify(value)}\n\n`; }
+
+function broadcast(patch) {
+  let legacyMessage;
+  let liveMessage;
+  clients.forEach((client, res) => {
+    if (!client.compact) res.write(legacyMessage ??= eventMessage("state", state));
+    else res.write(liveMessage ??= patch ? eventMessage("score", patch) : eventMessage("state", LiveSync.snapshot(state)));
+  });
 }
 
 function presencePayload() {
@@ -685,21 +696,29 @@ const mime = {
 
 const publicAssets = new Set([
   "index.html", "app.js", "styles.css", "manifest.webmanifest", "service-worker.js", "version.json",
-  "score-engine.js", "round-state.js", "leaderboard-sort.js", "scorecard-export.js", "eagle-call.wav",
+  "score-engine.js", "round-state.js", "leaderboard-sort.js", "scorecard-export.js", "live-round-sync.js", "score-input.js", "eagle-call.wav",
   "app-icon-master.png", "app-icon-32.png", "app-icon-180.png", "app-icon-192.png", "app-icon-512.png",
   "berry-creek-leader-flower.png", "berry-creek-logo.jpeg"
 ]);
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
-  if (req.method === "GET" && url.pathname === "/api/state") return sendJson(res, 200, state);
+  const compact = url.searchParams.get("sync") === "2";
+  const roundPayload = (round) => compact ? LiveSync.snapshot(round) : round;
+  if (req.method === "GET" && url.pathname === "/api/state") return sendJson(res, 200, roundPayload(state));
+  if (req.method === "GET" && url.pathname === "/api/round-audit") {
+    if (!authenticateAdminRequest(req)) return sendJson(res, 401, { error: "Admin sign-in required" });
+    const requestedRoundId = url.searchParams.get("round");
+    if (requestedRoundId && requestedRoundId !== state.roundId) return sendJson(res, 409, { error: "The active round changed. Try again." });
+    return sendJson(res, 200, { roundId: state.roundId, scoreEpoch: state.scoreEpoch, revision: state.revision, auditLog: state.auditLog });
+  }
   if (req.method === "GET" && url.pathname === "/api/config") return sendJson(res, 200, { appVersion: APP_VERSION, accountLogin: true, adminSetupRequired: adminDatabase.count() === 0 });
   if (req.method === "GET" && url.pathname === "/api/public-leaderboard") {
-    if (state.players.length) return sendJson(res, 200, { source: "active", state, savedAt: null });
+    if (state.players.length) return sendJson(res, 200, { source: "active", state: roundPayload(state), savedAt: null });
     const latest = roundHistoryDatabase.latest();
     return latest
-      ? sendJson(res, 200, { source: "saved", state: latest.state, savedAt: latest.savedAt, savedRoundId: latest.id })
-      : sendJson(res, 200, { source: "empty", state, savedAt: null });
+      ? sendJson(res, 200, { source: "saved", state: roundPayload(latest.state), savedAt: latest.savedAt, savedRoundId: latest.id })
+      : sendJson(res, 200, { source: "empty", state: roundPayload(state), savedAt: null });
   }
 
   if (url.pathname === "/api/weekend-signups") {
@@ -1164,8 +1183,8 @@ const server = http.createServer(async (req, res) => {
     const accountScorekeeper = Boolean(activeAccountPlayer && state.settings.scorekeepers[activeAccountPlayer.group] === activeAccountPlayer.id);
     const legacyScorer = url.searchParams.get("scorer") === "1" && scoringTokenMatches(requestedGroup, token);
     const scorer = accountScorekeeper || legacyScorer;
-    clients.set(res, { group: accountScorekeeper ? activeAccountPlayer.group : legacyScorer ? requestedGroup : "", scorer, token, accountId: account?.id || "", accountRole });
-    res.write(`event: state\ndata: ${JSON.stringify(state)}\n\n`);
+    clients.set(res, { compact, group: accountScorekeeper ? activeAccountPlayer.group : legacyScorer ? requestedGroup : "", scorer, token, accountId: account?.id || "", accountRole });
+    res.write(eventMessage("state", roundPayload(state)));
     res.write(`event: presence\ndata: ${JSON.stringify(presencePayload())}\n\n`);
     broadcastPresence();
     req.on("close", () => {
@@ -1230,7 +1249,7 @@ const server = http.createServer(async (req, res) => {
               code: "SCORE_CONFLICT",
               error: `${player.name.trim() || "This player"}'s Hole ${holeIndex + 1} score changed on another device`,
               conflict: { playerId: player.id, playerName: player.name, holeIndex, currentScore, attemptedScore },
-              state
+              state: roundPayload(state)
             });
           }
         }
@@ -1284,7 +1303,9 @@ const server = http.createServer(async (req, res) => {
       if (DESTRUCTIVE_ACTIONS.has(action.type)) createSnapshot(`before-${action.type.toLowerCase().replaceAll("_", "-")}`);
       const updatedState = Round.applyAction(state, serverAction);
       if (["RESET_SCORES", "START_FROM_SAVED"].includes(action.type)) updatedState.scoreEpoch = crypto.randomUUID();
-      try { persist(updatedState); }
+      const patch = LiveSync.scorePatch(state, updatedState, serverAction);
+      const noOp = patch && patch.revision === patch.fromRevision;
+      try { if (!noOp) persist(updatedState); }
       catch (error) {
         if (action.type === "SET_SCORE") {
           console.error("Could not persist score:", error.message);
@@ -1295,9 +1316,10 @@ const server = http.createServer(async (req, res) => {
       state = updatedState;
       if (removedGuest) playerDatabase.removeGuestAccount(state.roundId, removedGuest.id);
       if (["CLEAR_ROUND", "START_FROM_SAVED"].includes(action.type) && state.roundId !== previousRoundId) playerDatabase.removeGuestAccountsForRound(previousRoundId);
-      broadcast();
-      broadcastPresence();
-      return sendJson(res, 200, { ok: true, revision: state.revision, ...(action.type === "SET_SCORE" && { state }) });
+      if (!noOp) broadcast(patch);
+      if (!patch) broadcastPresence();
+      const scoreReceipt = compact && patch ? { patch } : action.type === "SET_SCORE" ? { state: roundPayload(state) } : {};
+      return sendJson(res, 200, { ok: true, revision: state.revision, ...scoreReceipt });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
@@ -1318,7 +1340,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Berry Creek DH Game v${APP_VERSION} running at http://localhost:${PORT}`);
+  console.log(`Berry Creek DH Game v${APP_VERSION} running at http://localhost:${server.address().port}`);
   if (adminDatabase.count() === 0) console.log("No named admins exist yet. Use the ADMIN_PIN setup PIN to create the first named admin.");
   startAutomaticIndexUpdates();
 });

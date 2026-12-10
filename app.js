@@ -4,7 +4,9 @@
   const R = window.BerryCreekRoundState;
   const L = window.BerryCreekLeaderboardSort;
   const X = window.BerryCreekScorecardExport;
-  const APP_VERSION = "9.27.1";
+  const LiveSync = window.BerryCreekLiveSync;
+  const { patchScoreCards, bindScoreInputs } = window.BerryCreekScoreInput;
+  const APP_VERSION = "9.28.0";
   const STORAGE_KEY = "berry-creek-tics-v2";
   const QUEUE_KEY = "berry-creek-pending-actions-v1";
   const SCORE_OUTBOX_KEY = "berry-creek-score-outbox-v1";
@@ -45,6 +47,11 @@
   let roundBase = loadLocal();
   let state = roundBase;
   let latestRoundSnapshot = null;
+  let refreshingRound;
+  let liveScoreFrame;
+  let activeAudit;
+  let activeAuditRequest;
+  let activeAuditError = "";
   let scoreOutbox = loadScoreOutbox();
   let submittingScores = false;
   let submittingScoreId = "";
@@ -282,6 +289,9 @@
     playerInvitePlayer = null;
     savedPlayers = [];
     savedRounds = [];
+    activeAudit = null;
+    activeAuditRequest = null;
+    activeAuditError = "";
     shareTokens = {};
     readinessData = null;
     playerEntryMode = "";
@@ -481,7 +491,7 @@
     } else if (scorerLinkLocked && scorerToken) {
       headers["X-Scoring-Token"] = scorerToken;
     }
-    const response = await fetch("/api/action", { method: "POST", headers, body: JSON.stringify(action), signal });
+    const response = await fetch("/api/action?sync=2", { method: "POST", headers, body: JSON.stringify(action), signal });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       const error = new Error(body.error || "The change was not accepted");
@@ -690,7 +700,7 @@
     leaderboardLoading = true;
     if (options.render !== false) renderLeaderboard();
     try {
-      const response = await fetch("/api/public-leaderboard", { cache: "no-store" });
+      const response = await fetch("/api/public-leaderboard?sync=2", { cache: "no-store" });
       if (!response.ok) throw new Error("Could not load the public leaderboard");
       const body = await response.json();
       publicLeaderboard = {
@@ -707,7 +717,10 @@
   }
 
   function acceptServerState(value) {
-    const snapshot = R.normalizeState(value);
+    return commitRoundSnapshot(R.normalizeState(value));
+  }
+
+  function commitRoundSnapshot(snapshot) {
     if (!R.acceptsRoundSnapshot(latestRoundSnapshot, snapshot)) return false;
     const changedRound = roundBase.roundId !== snapshot.roundId;
     latestRoundSnapshot = snapshot;
@@ -720,11 +733,38 @@
   }
 
   async function refreshState() {
-    const response = await fetch("/api/state", { cache: "no-store" });
-    if (!response.ok) throw new Error("Could not load round");
-    if (!acceptServerState(await response.json())) return;
-    if (!state.players.length) await loadPublicLeaderboard({ render: false }).catch(() => { publicLeaderboard = null; });
-    render();
+    if (!refreshingRound) {
+      const request = (async () => {
+        const response = await fetch("/api/state?sync=2", { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not load round");
+        if (!acceptServerState(await response.json())) return;
+        if (!state.players.length) await loadPublicLeaderboard({ render: false }).catch(() => { publicLeaderboard = null; });
+        render();
+      })();
+      refreshingRound = request.finally(() => { refreshingRound = null; });
+    }
+    return refreshingRound;
+  }
+
+  function acceptScorePatch(patch) {
+    const result = LiveSync.applyScorePatch(latestRoundSnapshot, patch);
+    if (result.status === "applied") commitRoundSnapshot(result.round);
+    return result.status !== "gap";
+  }
+
+  async function reconcileScorePatch(patch) {
+    if (acceptScorePatch(patch)) return;
+    await refreshState();
+    // A shared refresh could have started before this score reached the server.
+    if (!acceptScorePatch(patch)) await refreshState();
+  }
+
+  function scheduleLiveScoreRender() {
+    if (liveScoreFrame) return;
+    liveScoreFrame = requestAnimationFrame(() => {
+      liveScoreFrame = null;
+      renderScoreSync();
+    });
   }
 
   function scoreConflictLabel(value) { return value === "" || value === null || value === undefined ? "blank" : String(value); }
@@ -841,6 +881,7 @@
       await loadAdminData();
       eventSource?.close();
       const eventUrl = new URL("/api/events", location.origin);
+      eventUrl.searchParams.set("sync", "2");
       if (currentUser?.id && !currentUser.bootstrap) {
         eventUrl.searchParams.set("account", currentUser.id);
         eventUrl.searchParams.set("role", currentUser.role);
@@ -854,9 +895,14 @@
       eventSource.addEventListener("state", (event) => {
         const accepted = acceptServerState(JSON.parse(event.data));
         if (accepted && !state.players.length) loadPublicLeaderboard().catch(() => {});
-        setConnection("live");
+        if (connectionMode !== "live") setConnection("live");
         if (accepted) render();
         flushScoreOutbox();
+      });
+      eventSource.addEventListener("score", (event) => {
+        reconcileScorePatch(JSON.parse(event.data)).then(scheduleLiveScoreRender).catch(() => {
+          if (navigator.onLine) reconnectTimer = setTimeout(connect, 3000);
+        });
       });
       eventSource.addEventListener("presence", (event) => {
         groupPresence = JSON.parse(event.data);
@@ -1197,7 +1243,13 @@
 
   function renderGroupSelectors() {
     const select = $("#activeGroupSelect");
-    select.innerHTML = R.GROUPS.map((group) => `<option value="${group}" ${group === selectedGroup ? "selected" : ""}>Group ${group} · ${groupPlayers(group).length} player${groupPlayers(group).length === 1 ? "" : "s"}</option>`).join("");
+    const groupCounts = R.GROUPS.map((group) => groupPlayers(group).length);
+    const countsKey = groupCounts.join(",");
+    if (select.dataset.counts !== countsKey) {
+      select.innerHTML = R.GROUPS.map((group, index) => `<option value="${group}">Group ${group} · ${groupCounts[index]} player${groupCounts[index] === 1 ? "" : "s"}</option>`).join("");
+      select.dataset.counts = countsKey;
+    }
+    if (select.value !== selectedGroup) select.value = selectedGroup;
     select.disabled = scorerLinkLocked;
     const notice = $("#scorerLinkNotice");
     notice.hidden = false;
@@ -1334,7 +1386,17 @@
   }
 
   function renderScoreSync(scoringOnly = false) {
-    try { if (scoringOnly) renderGroupScoring(); else render(); }
+    try {
+      const view = document.body.dataset.activeView;
+      if (scoringOnly || view === "score") renderGroupScoring();
+      if (!scoringOnly && view === "leaderboard") renderLeaderboard({ scoresOnly: true });
+      if (!scoringOnly && view === "tournament") {
+        renderGroupProgress();
+        renderRoundControls();
+        renderAudit();
+        $("#saveRoundBtn").disabled = !adminUnlocked || !roundHasCompleteScores() || currentRoundIsLockedAndSaved();
+      }
+    }
     catch (error) { console.warn("Could not refresh score display:", error.message); }
   }
 
@@ -1374,7 +1436,8 @@
             playerId: draft.playerId, holeIndex: draft.holeIndex, score: draft.score,
             expectedScore: draft.expectedScore, expectedRoundId: draft.roundId, expectedScoreEpoch: draft.epoch || ""
           } }, false, { group: draft.group, signal: controller.signal });
-          if (result?.state) acceptServerState(result.state);
+          if (result?.patch) await reconcileScorePatch(result.patch);
+          else if (result?.state) acceptServerState(result.state);
           else await refreshState(); // Compatibility with an older server during an update.
           scoreOutbox = scoreOutbox.filter((item) => item.id !== draft.id);
           if (draftMatchesRound(draft) && draft.owner === scoreOwner()) setScoreSyncStatus(draft.playerId, draft.holeIndex, "synced");
@@ -1437,48 +1500,6 @@
       if (isNewEagle) playEagleCelebration();
       else if (isNewBirdie) playBirdieTweets();
     } catch (_) {} // A phone that blocks audio can still save scores.
-  }
-
-  function patchScoreCards(list, markup, scope) {
-    const template = document.createElement("template");
-    template.innerHTML = markup;
-    if (list.dataset.scoreScope !== scope) {
-      list.dataset.scoreScope = scope;
-      list.replaceChildren(template.content);
-      return;
-    }
-    const nextCards = [...template.content.children];
-    const nextIds = new Set(nextCards.map((card) => card.dataset.playerId));
-    const previousCards = new Map();
-    for (const card of [...list.children]) {
-      if (nextIds.has(card.dataset.playerId)) previousCards.set(card.dataset.playerId, card);
-      else card.remove();
-    }
-    nextCards.forEach((next, index) => {
-      const card = previousCards.get(next.dataset.playerId);
-      if (!card) { list.insertBefore(next, list.children[index] || null); return; }
-      if (card !== list.children[index]) list.insertBefore(card, list.children[index] || null);
-      card.className = next.className;
-      // Never detach a live score select when refreshing the same hole.
-      const select = card.querySelector(".score-select");
-      const incoming = next.querySelector(".score-select");
-      if (select.dataset.scoreOptions !== incoming.dataset.scoreOptions) {
-        select.innerHTML = incoming.innerHTML;
-        select.dataset.scoreOptions = incoming.dataset.scoreOptions;
-      }
-      if (select.value !== incoming.value) select.value = incoming.value;
-      if (select.disabled !== incoming.disabled) select.disabled = incoming.disabled;
-      if (select.getAttribute("aria-label") !== incoming.getAttribute("aria-label")) select.setAttribute("aria-label", incoming.getAttribute("aria-label"));
-      const controls = card.querySelector(".score-card-controls");
-      for (const selector of [".score-card-header", ".net-box", ".kp-toggle", ".sandy-toggle", ".score-write-note", ".touch-confirmation"]) {
-        const oldPart = card.querySelector(selector);
-        const newPart = next.querySelector(selector);
-        if (!newPart) oldPart?.remove();
-        else if (oldPart) { if (oldPart.outerHTML !== newPart.outerHTML) oldPart.replaceWith(newPart); }
-        else if (selector === ".kp-toggle" || selector === ".sandy-toggle") controls.insertBefore(newPart, controls.querySelector(".net-box"));
-        else card.append(newPart);
-      }
-    });
   }
 
   function renderGroupScoring() {
@@ -1851,10 +1872,10 @@
       : `${leaderboardIsSaved() ? "Saved" : "Live"} standings order. Select a column heading to sort.`;
   }
 
-  function renderLeaderboard() {
+  function renderLeaderboard({ scoresOnly = false } = {}) {
     const round = leaderboardRound();
     const saved = leaderboardIsSaved();
-    renderLeaderboardHeaders();
+    if (!scoresOnly) renderLeaderboardHeaders();
     if (leaderboardLoading) {
       $("#leaderboardKicker").textContent = "Loading standings";
       $("#leaderboardRoundStatus").classList.remove("is-saved");
@@ -2099,7 +2120,44 @@
   }
 
   function renderAudit() {
-    $("#auditList").innerHTML = auditEntriesMarkup(state);
+    const section = $("#roundAuditPanel");
+    section.hidden = !adminUnlocked;
+    if (section.hidden || !section.open) return;
+    const current = activeAudit?.roundId === state.roundId && activeAudit.scoreEpoch === state.scoreEpoch;
+    const label = $("#roundAuditStatus");
+    label.textContent = activeAuditRequest ? "Loading change history…" : activeAuditError ||
+      (!current ? "Refresh history to view changes for the current round." :
+        activeAudit.revision < (latestRoundSnapshot?.revision ?? state.revision) ? "New changes may be available. Refresh history to see them." : "");
+    $("#refreshHistoryBtn").disabled = Boolean(activeAuditRequest);
+    const list = $("#auditList");
+    const key = current ? JSON.stringify([activeAudit.roundId, activeAudit.scoreEpoch, activeAudit.revision]) : "";
+    if (list.dataset.loaded !== key) {
+      list.dataset.loaded = key;
+      list.innerHTML = current ? auditEntriesMarkup(activeAudit) : "";
+    }
+  }
+
+  function loadActiveAudit() {
+    if (!adminUnlocked) return Promise.resolve(null);
+    if (activeAuditRequest) return activeAuditRequest;
+    const owner = authToken;
+    const roundId = state.roundId;
+    const epoch = state.scoreEpoch;
+    activeAuditError = "";
+    const request = databaseRequest(`/api/round-audit?round=${encodeURIComponent(roundId)}`, { cache: "no-store" }).then((value) => {
+      if (owner !== authToken || value.roundId !== state.roundId || value.scoreEpoch !== state.scoreEpoch) return null;
+      activeAudit = value;
+      return value;
+    }).catch((error) => {
+      if (owner === authToken && roundId === state.roundId && epoch === state.scoreEpoch) activeAuditError = error.message;
+      throw error;
+    }).finally(() => {
+      if (activeAuditRequest === request) activeAuditRequest = null;
+      renderAudit();
+    });
+    activeAuditRequest = request;
+    renderAudit();
+    return request;
   }
 
   function renderGroupProgress() {
@@ -2715,6 +2773,8 @@
       renderWeekendSignups();
       syncWeekendSignups();
     }
+    if (name === "score" || name === "leaderboard" || name === "tournament") renderScoreSync();
+    if (name === "tournament" && $("#roundAuditPanel").open) loadActiveAudit().catch(() => {});
     renderRoundIdentity();
     requestAnimationFrame(updateScrollAffordances);
     scheduleHeaderLayout();
@@ -3105,7 +3165,7 @@
     const groupTables = R.GROUPS.filter((group) => groupPlayersForReport(group).length).map((group) => `<section class="print-group"><h3>Group ${group} scorecard</h3><p>All tees use the standard Upper hole handicap ratings. Skin pops are capped at one stroke per hole, 1/2 on par 3s; Out, In, and Total net scores use each player's full HDCP. S marks a skin, KP marks the qualifying holder, KPM marks a claim that earned no tic, and an outlined KP is pending.</p><table><thead><tr><th>Player</th>${E.COURSE.holes.slice(0, 9).map((hole) => `<th>${hole.number}</th>`).join("")}<th>Out</th>${E.COURSE.holes.slice(9).map((hole) => `<th>${hole.number}</th>`).join("")}<th>In</th><th>Total</th></tr></thead><tbody>${groupPlayersForReport(group).map((player) => { const totals = E.playerTotals(player, E.COURSE, reportState.settings, reportState.players); const front = scorecardSegment(player, totals.front, 0, 9); const back = scorecardSegment(player, totals.back, 9, 18); const total = scorecardSegment(player, totals.total, 0, 18); const cells = player.scores.map((score, holeIndex) => `<td><span class="print-score-value${scoreMarkClasses(score, holeIndex)}">${score || "—"}</span><span class="print-dots">${"●".repeat(strokesReceivedFor(player, holeIndex, reportState))}</span>${scorecardIndicators(player, holeIndex, reportState)}</td>`); return `<tr class="${player.inGame ? "" : "score-only-row"}"><td>${esc(playerExportName(player, reportState.players.indexOf(player)))}</td>${cells.slice(0, 9).join("")}<td>${front.text}</td>${cells.slice(9).join("")}<td>${back.text}</td><td>${total.text}</td></tr>`; }).join("")}</tbody></table></section>`).join("");
     const leaders = rankedPlayers(reportState).map((item) => `<tr><td>${playerNameHtml(item.player, item.index)}</td><td>${displayPlayingHandicap(hcpForRound(item.player, reportState))}</td><td>${item.player.group}</td><td>${leaderboardThruText(item.player, item.totals)}</td><td>${complete(item.totals.total.gross, item.totals.total.completed)}</td><td>${complete(item.ghinAdjusted.gross, item.ghinAdjusted.completed)}</td><td>${complete(item.totals.total.net, item.totals.total.completed)}</td><td>${item.tics.eagles}</td><td>${item.tics.birdies}</td><td>${item.tics.sandies}</td><td class="kp-count-column">${item.tics.kps}</td><td>${item.tics.skins}</td><td>${item.tics.frontWeight}</td><td>${item.tics.backWeight}</td><td>${item.tics.totalNetWeight}</td><td>+${item.ledger.positive.toFixed(1)}</td><td>${item.ledger.negative.toFixed(1)}</td><td>${settledPointText(item.ledger.settledNet, settlement.complete)}</td></tr>`).join("") + bccTipsRow(settlement, LEADERBOARD_COLUMNS.length);
     const holeComments = printHoleCommentsMarkup(reportState);
-    const roundHistory = printRoundHistoryMarkup(reportState);
+    const roundHistory = roundState ? printRoundHistoryMarkup(reportState) : "";
     $("#printReport").innerHTML = `<header><img src="app-icon-master.png?v=${APP_VERSION}" alt="DH Game golfer"><div><h1>${esc(reportState.roundName)}</h1><p>${esc(reportState.date)} · The Club at Berry Creek</p></div></header><h2>Leaderboard</h2><table class="leaderboard"><thead><tr><th>PLAYER</th><th>HCP</th><th>G</th><th>THRU</th><th>TOT</th><th>GHIN</th><th>NET</th><th>E</th><th>B</th><th>SD</th><th class="kp-count-column">KP</th><th>S</th><th>FN</th><th>BN</th><th>TN</th><th>$+</th><th>$-</th><th>Net $</th></tr></thead><tbody>${leaders}</tbody></table><section class="print-leaderboard-legend"><h3>Leaderboard legend</h3><dl>${leaderboardLegendMarkup()}</dl></section><div class="print-columns"><section><h2>KPs</h2><table><thead><tr><th>Hole</th><th>KP</th><th>KPM</th></tr></thead><tbody>${kpRows}</tbody></table></section><section><h2>Net skins</h2><table><thead><tr><th>Hole</th><th>Winner</th></tr></thead><tbody>${skinRows}</tbody></table></section></div>${groupTables}${holeComments}${roundHistory}`;
   }
 
@@ -3124,7 +3184,7 @@
   }
 
   async function preserveCurrentRoundBeforeReset() {
-    const hasMeaningfulHistory = state.auditLog.some((entry) => entry.type !== "CLEAR_ROUND");
+    const hasMeaningfulHistory = state.hasMeaningfulHistory || state.auditLog.some((entry) => entry.type !== "CLEAR_ROUND");
     if ((!state.players.length && !state.holeComments.length && !hasMeaningfulHistory) || currentRoundIsLockedAndSaved()) return { ok: true, archived: false };
     try {
       const body = await databaseRequest("/api/rounds", { method: "POST", body: JSON.stringify({ preserveBeforeReset: true }) });
@@ -3173,18 +3233,13 @@
   }
 
   document.querySelectorAll(".tab").forEach((tab) => tab.addEventListener("click", () => switchView(tab.dataset.view)));
-  $("#groupScoreList").addEventListener("change", (event) => {
-    const playerId = event.target.closest(".group-score-card")?.dataset.playerId;
-    if (!playerId) return;
-    if (event.target.matches(".score-select")) {
-      setScore(playerId, event.target.value).catch(() => showToast("Score entry was interrupted. Check the player's save status before continuing.", "error"));
-      return;
-    }
-    const checked = event.target.checked;
-    if (event.target.dataset.kind === "sandy") dispatchWithTouchFeedback({ type: "SET_SANDY", payload: { playerId, holeIndex: selectedHole - 1, value: checked } }, playerId, checked ? "Sandy marked" : "Sandy removed");
-    if (event.target.dataset.kind === "kp") dispatchWithTouchFeedback({ type: "SET_KP", payload: { hole: selectedHole, playerId, value: checked } }, playerId, checked ? "KP marked" : "KP removed");
-    if (event.target.dataset.kind === "scorekeeper") dispatchWithTouchFeedback({ type: "SET_SCOREKEEPER", payload: { group: selectedGroup, playerId: checked ? playerId : "" } }, playerId, checked ? "Scorekeeper assigned" : "Scorekeeper cleared");
-  });
+  bindScoreInputs($("#groupScoreList"),
+    (playerId, value) => setScore(playerId, value).catch(() => showToast("Score entry was interrupted. Check the player's save status before continuing.", "error")),
+    (kind, playerId, checked) => {
+      if (kind === "sandy") dispatchWithTouchFeedback({ type: "SET_SANDY", payload: { playerId, holeIndex: selectedHole - 1, value: checked } }, playerId, checked ? "Sandy marked" : "Sandy removed");
+      if (kind === "kp") dispatchWithTouchFeedback({ type: "SET_KP", payload: { hole: selectedHole, playerId, value: checked } }, playerId, checked ? "KP marked" : "KP removed");
+      if (kind === "scorekeeper") dispatchWithTouchFeedback({ type: "SET_SCOREKEEPER", payload: { group: selectedGroup, playerId: checked ? playerId : "" } }, playerId, checked ? "Scorekeeper assigned" : "Scorekeeper cleared");
+    });
   $("#groupScoreList").addEventListener("click", (event) => {
     const button = event.target.closest("[data-review-score]");
     if (button) reviewScore(button.closest(".group-score-card").dataset.playerId);
@@ -3304,7 +3359,20 @@
   $("#acceptPlayerInviteForm").addEventListener("submit", acceptPlayerInvitation);
   $("#cancelPlayerInviteBtn").addEventListener("click", () => $("#playerInviteDialog").close());
   $("#csvBtn").addEventListener("click", downloadCsv);
-  $("#printBtn").addEventListener("click", () => { preparePrintReport(); window.print(); });
+  $("#printBtn").addEventListener("click", async () => {
+    if (!adminUnlocked) { preparePrintReport(); window.print(); return; }
+    try {
+      if (leaderboardIsSaved()) {
+        const { round } = await databaseRequest(`/api/rounds/${encodeURIComponent(publicLeaderboard.savedRoundId)}`, { cache: "no-store" });
+        preparePrintReport(round.state);
+      } else {
+        const audit = await loadActiveAudit();
+        if (!audit) throw new Error("The active round changed. Try again.");
+        preparePrintReport({ ...leaderboardRound(), auditLog: audit.auditLog });
+      }
+      window.print();
+    } catch (error) { showToast(`Could not print the report: ${error.message}`, "error"); }
+  });
   $("#printSavedRoundBtn").addEventListener("click", () => {
     if (!activeSavedRound) return;
     preparePrintReport(activeSavedRound.state);
@@ -3346,7 +3414,11 @@
     if (playerAnnouncementDialog.returnValue === "acknowledge") acknowledgePlayerAnnouncement(playerAnnouncementDialog.dataset.audienceKey);
     delete playerAnnouncementDialog.dataset.audienceKey;
   });
-  $("#clearHistoryBtn").addEventListener("click", () => { if (window.confirm("Clear the complete change history?")) dispatch({ type: "CLEAR_AUDIT" }); });
+  $("#roundAuditPanel").addEventListener("toggle", () => { if ($("#roundAuditPanel").open) loadActiveAudit().catch(() => {}); });
+  $("#refreshHistoryBtn").addEventListener("click", () => loadActiveAudit().catch(() => {}));
+  $("#clearHistoryBtn").addEventListener("click", async () => {
+    if (window.confirm("Clear the complete change history?") && await dispatch({ type: "CLEAR_AUDIT" })) loadActiveAudit().catch(() => {});
+  });
   $("#footerVersionBtn").addEventListener("click", () => { switchView("tournament"); checkVersion(); });
   $("#installUpdateBtn").addEventListener("click", () => {
     if (!scoreStorageAvailable || scoreOutbox.some((item) => !item.error && draftMatchesRound(item) && item.owner === scoreOwner())) {

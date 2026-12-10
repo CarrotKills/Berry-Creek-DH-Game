@@ -53,7 +53,6 @@ assert.match(html, /class="section-actions leaderboard-footer-actions"/);
 assert.match(css, /\.leaderboard-footer-actions\s*\{[^}]*justify-content:\s*flex-end/s);
 assert.match(html, /id="leaderboardRoundStatus"/);
 assert.match(html, /No round is ready yet\. Ask an admin to start a round or open the most recent saved results\./);
-assert.match(app, /fetch\("\/api\/public-leaderboard"/);
 assert.match(app, /function leaderboardRound\(\)/);
 assert.match(app, /Most recent saved round/);
 assert.match(app, /Read-only results/);

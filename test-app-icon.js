@@ -21,16 +21,17 @@ for (const [filename, expected] of expectedSizes) {
 const html = fs.readFileSync("index.html", "utf8");
 const manifest = fs.readFileSync("manifest.webmanifest", "utf8");
 const worker = fs.readFileSync("service-worker.js", "utf8");
+const version = require("./version.json").version;
 
 const master = fs.readFileSync("app-icon-master.png");
 assert.equal(crypto.createHash("sha256").update(master).digest("hex"), "b15020d4018f70a6f64aadf77245c9b45979000525e66d487398fd52b38ff81d", "Master artwork must remain identical to the supplied original");
-assert.match(html, /app-icon-master\.png\?v=9\.27\.1/);
+assert.ok(html.includes(`app-icon-master.png?v=${version}`));
 assert.doesNotMatch(html, /class="club-logo" src="berry-creek-logo\.jpeg"/);
-assert.match(html, /app-icon-180\.png\?v=9\.27\.1/);
-assert.match(html, /app-icon-32\.png\?v=9\.27\.1/);
-assert.match(manifest, /app-icon-192\.png\?v=9\.27\.1/);
-assert.match(manifest, /app-icon-512\.png\?v=9\.27\.1/);
-assert.match(worker, /app-icon-master\.png\?v=9\.27\.1/);
-assert.match(worker, /app-icon-180\.png\?v=9\.27\.1/);
+assert.ok(html.includes(`app-icon-180.png?v=${version}`));
+assert.ok(html.includes(`app-icon-32.png?v=${version}`));
+assert.ok(manifest.includes(`app-icon-192.png?v=${version}`));
+assert.ok(manifest.includes(`app-icon-512.png?v=${version}`));
+assert.ok(worker.includes(`app-icon-master.png?v=${version}`));
+assert.ok(worker.includes(`app-icon-180.png?v=${version}`));
 
 console.log("Home-screen icon tests passed.");

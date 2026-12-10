@@ -16,7 +16,6 @@ assert.match(html, /id="advanceHoleBtnBottom"/);
 assert.doesNotMatch(html, /autoAdvanceToggle|Automatically advance/i);
 assert.doesNotMatch(app, /autoAdvance|data-delta|steppedScore/);
 assert.match(app, /<select class="score-select" \$\{disabled\}[^>]*>\$\{scoreOptions\(index, gross\)\}<\/select>/);
-assert.match(app, /\$\("#groupScoreList"\)\.addEventListener\("change",[\s\S]*?setScore\(playerId, event\.target\.value\)/);
 assert.match(app, /patchScoreCards\(list, markup, JSON\.stringify\(\[state\.roundId, selectedGroup, selectedHole\]\)\)/);
 assert.match(app, /if \(applyingAppUpdate && !refreshing\)/);
 const scoreOptions = vm.runInNewContext(`${app.slice(app.indexOf("  function scoreOptions("), app.indexOf("  async function setScore("))}\nscoreOptions`, { R, esc: String });
